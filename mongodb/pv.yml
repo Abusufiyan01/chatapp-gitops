@@ -12,8 +12,7 @@ spec:
   storageClassName: chatapp-local
   local:
     path: /mnt/chatapp-mongodb
-  affinity:
-    nodeAffinity:
+  nodeAffinity:
       required:
         nodeSelectorTerms:
           - matchExpressions:
