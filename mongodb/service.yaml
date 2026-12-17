@@ -1,0 +1,13 @@
+kind: Service
+apiVersion: v1
+metadata:
+  name: mongo
+  namespace: chatapp
+spec:
+  selector:
+    app: mongo
+  type:  ClusterIP
+  ports:
+  - name:  mongo-db-port
+    port:  27017
+    targetPort:  27017
