@@ -4,6 +4,8 @@ metadata:
   name: mongo
   namespace: chatapp
 spec:
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -16,8 +18,51 @@ spec:
       containers:
       - name: mongodb
         image: mongo:8
+        env:
+          - name: MONGO_INITDB_ROOT_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: mongo-root-credentials
+                key: MONGO_INITDB_ROOT_USERNAME
+          - name: MONGO_INITDB_ROOT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: mongo-root-credentials
+                key: MONGO_INITDB_ROOT_PASSWORD
+        startupProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          failureThreshold: 30
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - 'mongosh --quiet --eval "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"'
+        livenessProbe:
+          periodSeconds: 20
+          timeoutSeconds: 5
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - 'mongosh --quiet --eval "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"'
+        readinessProbe:
+          periodSeconds: 10
+          timeoutSeconds: 5
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - 'mongosh --quiet --eval "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"'
         ports:
         - containerPort: 27017
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
         volumeMounts:
         - name: mongo-storage
           mountPath: /data/db
