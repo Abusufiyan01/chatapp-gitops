@@ -15,9 +15,20 @@ spec:
       labels:
         app: mongo
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: mongodb
-        image: mongo:8
+        image: mongo@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          runAsGroup: 999
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         env:
           - name: MONGO_INITDB_ROOT_USERNAME
             valueFrom:
@@ -33,6 +44,7 @@ spec:
           initialDelaySeconds: 10
           periodSeconds: 5
           failureThreshold: 30
+          timeoutSeconds: 5
           exec:
             command:
               - /bin/sh
@@ -59,10 +71,10 @@ spec:
         resources:
           requests:
             cpu: 100m
-            memory: 256Mi
+            memory: 512Mi
           limits:
             cpu: 500m
-            memory: 512Mi
+            memory: 1Gi
         volumeMounts:
         - name: mongo-storage
           mountPath: /data/db

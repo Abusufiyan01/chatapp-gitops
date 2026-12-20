@@ -1,2 +1,8 @@
-mongodb/mongo-secret.env
-backend/backend-secret.env
+# Ignore all environment files containing secrets
+*.env
+
+# Allow example environment files
+!*.env.example
+
+# Ignore secrets directories
+secrets/
