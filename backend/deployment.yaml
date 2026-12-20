@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chatapp-backend
+  namespace: chatapp
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: chatapp-backend
+
+  template:
+    metadata:
+      labels:
+        app: chatapp-backend
+
+    spec:
+      containers:
+      - image: abusufiyan70/chatapp-backend:cf77b5f
+        name: chatapp-backend      
+        ports:
+        - containerPort: 5001
+          name: chatapp-backend
+        imagePullPolicy: Always
+
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+
+        livenessProbe:
+          periodSeconds: 20
+          timeoutSeconds: 5
+          httpGet:
+            path: /health
+            port: 5001
+    
+        readinessProbe:
+          periodSeconds: 10
+          timeoutSeconds: 5
+          httpGet:
+            path: /health
+            port: 5001
+        
+
+        env:
+          - name: JWT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: chatapp-backend-secret
+                key: JWT_SECRET
+          - name: MONGODB_URI
+            valueFrom:
+              secretKeyRef:
+                name: chatapp-backend-secret
+                key: MONGODB_URI
+
+        envFrom:
+          - configMapRef:
+              name: chatapp-backend-config
+      restartPolicy: Always
+            
+     
+      
