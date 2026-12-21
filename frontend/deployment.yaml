@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chatapp-frontend
+  namespace: chatapp
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: chatapp-frontend
+
+  template:
+    metadata:
+      labels:
+        app: chatapp-frontend
+
+    spec:
+      containers:
+      - image: abusufiyan70/chatapp-frontend:cf77b5f
+        imagePullPolicy: IfNotPresent
+        name: chatapp-frontend
+
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 128Mi
+
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 80
+            scheme: HTTP
+          periodSeconds: 20
+          timeoutSeconds: 5
+
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+            scheme: HTTP
+          periodSeconds: 10
+          timeoutSeconds: 5  
+
+        ports:
+          - name: http
+            containerPort: 80
+            protocol: TCP
