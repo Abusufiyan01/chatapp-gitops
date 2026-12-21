@@ -114,8 +114,8 @@ Kubernetes packages were held at the installed version to avoid unintended packa
 The control plane was initialized with:
 
 ```bash
-sudo kubeadm init \\
-  --apiserver-advertise-address=172.31.41.228 \\
+sudo kubeadm init \
+  --apiserver-advertise-address=172.31.41.228 \
   --pod-network-cidr=192.168.0.0/16
 ```
 
