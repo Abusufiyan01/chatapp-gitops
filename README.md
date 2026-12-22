@@ -4,6 +4,8 @@ Kubernetes manifests and operational notes for deploying the ChatApp workload to
 
 This repository contains Kubernetes configuration. The application source code and CI pipeline are maintained separately in [full-stack_chatApp](https://github.com/Abusufiyan01/full-stack_chatApp).
 
+See [PROJECT-STATUS.md](PROJECT-STATUS.md) for the project roadmap, completed work, troubleshooting history, deliberate exclusions, known limitations, and remaining phases.
+
 ## Current deployment scope
 
 The manifests currently cover:
