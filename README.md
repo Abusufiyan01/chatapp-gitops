@@ -11,14 +11,16 @@ The manifests currently cover:
 - The `chatapp` namespace.
 - MongoDB with authentication and node-local persistent storage.
 - The backend ConfigMap, Deployment, and ClusterIP Service.
+- The frontend Deployment with two replicas and its ClusterIP Service.
 - Kubernetes Secret setup instructions and placeholder environment templates.
-
-The frontend Kubernetes Deployment and Service are not yet included; they will be added in the frontend deployment phase.
 
 ## Repository structure
 
 ```text
 .
+├── frontend/
+│   ├── deployment.yaml
+│   └── service.yaml
 ├── backend/
 │   ├── backend-secret.env.example
 │   ├── configmap.yaml
@@ -124,6 +126,26 @@ kubectl get pods,services,endpoints -n chatapp -o wide
 ```
 
 The backend Service is a ClusterIP Service named `chatapp-backend` on TCP port `5001`. It is intended for in-cluster access, including the frontend reverse proxy.
+
+### 6. Deploy the frontend
+
+The frontend image is built with Node.js and served by Nginx on port `80`. Its Nginx configuration forwards `/api` and `/socket.io` traffic to the `chatapp-backend` Service on port `5001`.
+
+Apply the frontend Service and Deployment:
+
+```bash
+kubectl apply -f frontend/service.yaml
+kubectl apply -f frontend/deployment.yaml
+```
+
+Check the rollout and frontend Service endpoints:
+
+```bash
+kubectl rollout status deployment/chatapp-frontend -n chatapp
+kubectl get pods,service,endpoints -n chatapp -o wide
+```
+
+The frontend Deployment uses two replicas, the commit-based image tag `cf77b5f`, and `imagePullPolicy: IfNotPresent`. The frontend Service is a ClusterIP Service on TCP port `80`.
 
 ## Verification
 
