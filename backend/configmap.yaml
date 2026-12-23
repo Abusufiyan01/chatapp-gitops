@@ -6,3 +6,4 @@ metadata:
 data:
   PORT: "5001"
   NODE_ENV: "production"
+  COOKIE_SECURE: "false"
