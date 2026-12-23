@@ -10,7 +10,8 @@ metadata:
 spec:
   ingressClassName: chatapp-nginx
   rules:
-    - http:
+    - host: chatapp.local
+      http:
 
         paths:
         - path: /api
@@ -28,7 +29,7 @@ spec:
               name: chatapp-backend
               port:
                 number: 5001
-                
+
         - path: /
           pathType: Prefix
           backend:
