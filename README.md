@@ -83,8 +83,8 @@ For MongoDB, follow the instructions in [mongodb/README.md](mongodb/README.md). 
 For the backend, create `backend/backend-secret.env` from `backend/backend-secret.env.example`, replace the placeholders with the actual MongoDB application user's connection URI and a strong JWT secret, then run:
 
 ```bash
-kubectl create secret generic chatapp-backend-secret \\
-  --from-env-file=backend/backend-secret.env \\
+kubectl create secret generic chatapp-backend-secret \
+  --from-env-file=backend/backend-secret.env \
   -n chatapp
 ```
 
