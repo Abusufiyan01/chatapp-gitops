@@ -1,6 +1,6 @@
 # ChatApp DevOps Project Status and Engineering Audit
 
-**Last updated:** 2026-12-22  
+**Last updated:** 2026-12-24  
 **Purpose:** Record the project roadmap, implemented work, verified outcomes, troubleshooting history, deliberate scope exclusions, and remaining work.
 
 This is an engineering status snapshot based on the project work and verification outputs available through 2026-12-22. A status marked complete means it was implemented and/or successfully exercised in the project history; it is not a claim of production-grade resilience or a substitute for a fresh live-cluster check.
@@ -27,7 +27,7 @@ Cost constraint: avoid additional paid infrastructure where practical. In partic
 | 5 | AWS EC2 infrastructure and kubeadm Kubernetes cluster | Complete for the current manually provisioned cluster |
 | 6 | MongoDB Kubernetes deployment and persistent storage | Deployed and verified; backup/recovery remains limited |
 | 7 | Backend and frontend Kubernetes deployment and application smoke tests | Deployed and tested successfully |
-| 8 | Ingress and external application entry point | Pending |
+| 8 | F5 NGINX Ingress and external application entry point (Dynu DNS + NodePort) | Implemented; browser-tested; final diagnostics/documentation audit in progress |
 | 9 | Argo CD and GitOps continuous delivery | Pending |
 | 10 | Prometheus and Grafana monitoring | Pending |
 | 11 | Terraform infrastructure as code | Pending |
@@ -99,7 +99,7 @@ Never commit Secret values, kubeconfig files, certificates, bootstrap tokens, or
 | MongoDB authentication failure | Corrected the backend MongoDB URI authentication database to `authSource=chatApp`; kept root and application credentials separate. | Backend connected successfully using the application database user. |
 | MongoDB persistence | Created a no-provisioner StorageClass with WaitForFirstConsumer, a 5Gi local PV, and a PVC bound to the worker's local path. | PVC became Bound. This is node-local storage and not a backup or HA solution. |
 | Backend readiness could be green while DB was unavailable | Changed readiness check to verify that the health response reports the database as connected. | Readiness now reflects database connectivity; liveness remains an HTTP health check. |
-| Backend/MongoDB container restarts and SandboxChanged events | Inspected previous container logs, Pod descriptions, node state, and events. Workloads recovered and later health checks showed DB connected. | Recovery was verified, but the underlying cause of the sandbox recreation was not conclusively identified. |
+| Backend/MongoDB container restarts and SandboxChanged events | Earlier inspections showed workload recovery and healthy DB checks. Node uptime and event timestamps still need to be compared after the latest infrastructure start/stop cycle. | Do not attribute these events to a reboot until timestamps and uptime support that conclusion; if they do not, inspect containerd journal and cgroup configuration. |
 | Git push rejected because remote had new commits | Fetched remote changes and rebased local work before pushing. | Frontend manifests were pushed; avoid force-pushing over remote history. |
 | Frontend-to-backend and Socket.IO routing | Used Nginx reverse proxy destinations based on Kubernetes Service DNS. | Browser registration/login and two-user real-time chat worked. |
 
@@ -112,10 +112,10 @@ These decisions reduce cost or keep the learning scope focused. They are not mis
 | AWS EKS | Excluded | Additional managed-service cost; kubeadm on EC2 is the learning target. |
 | Paid AWS Load Balancer | Avoid | Cost constraint; choose an Ingress exposure design that does not automatically provision a paid load balancer. |
 | NAT Gateway | Excluded | Cost; current cluster networking uses the existing VPC/instance connectivity design. |
-| Route 53 | Excluded | Avoid DNS cost and dependency; external access can be tested without a custom domain. |
-| Helm and Kustomize | Excluded | Learn and maintain native Kubernetes YAML directly. |
+| Route 53 | Excluded | Avoid DNS cost; Dynu provides the demo hostname. |
+| Helm | Used for third-party infrastructure components, including F5 NGINX Ingress Controller. Native Kubernetes YAML remains the approach for the ChatApp application workloads. | Keeps application resources transparent for learning while using the chart to install a maintained third-party controller. |\n| Kustomize | Not currently used | Keep the GitOps manifests straightforward; it can be revisited if environment overlays become necessary. |
 | Gitleaks | Cancelled from current scope | Keep the initial pipeline focused; secret scanning can be added later as a security enhancement. |
-| DuckDNS | Cancelled | Avoid external dynamic-DNS dependency. |
+| Dynu Dynamic DNS | Used | A free hostname tracks the worker's changing public IPv4 through a root-protected updater script and systemd timer. |
 | cert-manager | Excluded | Not required for the initial HTTP Ingress learning milestone; TLS can be revisited if a domain/certificate path is later chosen. |
 | Cloudinary profile-picture upload | Skipped | Existing application feature needs Cloudinary credentials; external image hosting is not required to demonstrate DevOps delivery. No credentials should be fabricated or committed. |
 | SonarQube 80% coverage condition | Not enforced | No suitable automated test suite/coverage report was available. Other selected Quality Gate conditions were retained. |
