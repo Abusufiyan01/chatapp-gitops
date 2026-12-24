@@ -215,3 +215,31 @@ The Dynu IP-update password is a secret. It must remain in the root-protected wo
 - The NodePort is exposed on the worker; the Dynu DNS record should point to the worker's current public IPv4 address.
 - The updater can refresh DNS only while the worker is running and has outbound network connectivity. DNS caching/propagation can cause a short delay after an address change.
 - Dynu DNS automation does not reserve or make the EC2 public IPv4 address static. It updates the hostname to follow the current address.
+
+## 14. F5 NGINX Ingress Controller Helm Installation
+
+The ChatApp application resources are maintained as native Kubernetes YAML. Helm is used for the third-party F5 NGINX Ingress Controller.
+
+| Setting | Value |
+|---|---|
+| Helm release | `nginx-ingress` |
+| Chart reference | `oci://ghcr.io/nginx/charts/nginx-ingress` |
+| Chart version | `2.9.2` |
+| Controller application version | `5.8.2` |
+| Namespace | `nginx-ingress` |
+| IngressClass | `chatapp-nginx` |
+| Values file | `nginx-ingress/values.yaml` |
+
+Run from the GitOps repository root on the Kubernetes control-plane:
+
+```bash
+helm upgrade --install nginx-ingress oci://ghcr.io/nginx/charts/nginx-ingress \
+  --version 2.9.2 \
+  --namespace nginx-ingress \
+  --create-namespace \
+  --values nginx-ingress/values.yaml
+```
+
+The chart reference and version are pinned. The values configure one controller replica, the `chatapp-nginx` IngressClass, namespace-scoped watching of `chatapp`, and NodePort HTTP/HTTPS exposure (30080/30443).
+
+**Resource sizing follow-up:** explicit `controller.resources.requests` and `controller.resources.limits` will be selected after inspecting live node allocatable memory, Pod requests, and controller usage. Do not guess limits on this small cluster; record the measured/selected values in `nginx-ingress/values.yaml` after the live capacity check.
