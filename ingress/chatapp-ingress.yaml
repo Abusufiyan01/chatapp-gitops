@@ -10,7 +10,7 @@ metadata:
 spec:
   ingressClassName: chatapp-nginx
   rules:
-    - host: chatapp.local
+    - host: mychatapp.mywire.org
       http:
         paths:
           - path: /api
