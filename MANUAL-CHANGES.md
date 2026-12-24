@@ -170,3 +170,48 @@ The environment templates ending in `.env.example` contain placeholders only. Re
 
 When rebuilding the cluster, recreate these Secrets from securely stored credentials before applying the MongoDB and backend Deployments. Do not print Secret values during verification.
 
+## 13. External Ingress Access and Dynu Dynamic DNS
+
+The application is exposed externally through the F5 NGINX Ingress Controller using a NodePort service.
+
+| Setting | Value |
+|---|---|
+| Ingress controller | F5 NGINX Ingress Controller |
+| Ingress class | `chatapp-nginx` |
+| Application hostname | `mychatapp.mywire.org` |
+| DNS provider | Dynu |
+| Worker node | `k8s-worker-1` |
+| HTTP NodePort | TCP `30080` |
+| HTTPS NodePort | TCP `30443` (configured on the Service; TLS is not currently enabled for the application) |
+| Public application URL | `http://mychatapp.mywire.org:30080` |
+
+The Dynu hostname points to the worker node's current public IPv4 address. Because an automatically assigned EC2 public IPv4 address can change after Stop/Start, a Dynamic DNS updater is installed on the worker.
+
+### Worker-side Dynu updater
+
+The following files are configured manually on `k8s-worker-1`:
+
+- Credentials/configuration: `/etc/dynu-ddns/curl.conf` (root-owned, mode `0600`).
+- Update script: `/usr/local/sbin/dynu-update.sh` (root-owned, mode `0700`).
+- systemd service: `/etc/systemd/system/dynu-update.service`.
+- systemd timer: `/etc/systemd/system/dynu-update.timer`.
+
+The timer is enabled and runs the one-shot service two minutes after boot, then every five minutes. The script uses Dynu's HTTPS IP update endpoint and writes status messages to the system journal under the `dynu-ddns` identifier.
+
+Useful verification commands on the worker:
+
+```bash
+systemctl status dynu-update.timer
+systemctl list-timers dynu-update.timer
+sudo journalctl -t dynu-ddns -n 20 --no-pager
+```
+
+The Dynu IP-update password is a secret. It must remain in the root-protected worker configuration file and must never be committed to this repository, copied into project documentation, or shared in terminal output.
+
+### Network exposure and limitations
+
+- The AWS security group must allow inbound TCP `30080` to the worker for public HTTP access. The current demo was configured for broad source access because the administrator's client IP changes; narrow this rule to trusted source IPs when practical.
+- The application is currently served over HTTP, not HTTPS. Do not use real or sensitive credentials on this public demo endpoint.
+- The NodePort is exposed on the worker; the Dynu DNS record should point to the worker's current public IPv4 address.
+- The updater can refresh DNS only while the worker is running and has outbound network connectivity. DNS caching/propagation can cause a short delay after an address change.
+- Dynu DNS automation does not reserve or make the EC2 public IPv4 address static. It updates the hostname to follow the current address.
