@@ -1,0 +1,1301 @@
+# ChatApp DevOps Project — Complete Handoff for Claude
+
+**Document purpose:** Give Claude a durable, detailed understanding of the ChatApp DevOps capstone, the work completed over the project journey, the reasoning behind decisions, the problems encountered and their fixes, the current verified state, and the remaining roadmap. Read this before proposing or executing the next project step.
+
+**Snapshot date:** 2026-12-24  
+**Repository:** `Abusufiyan01/chatapp-gitops`  
+**Application repository:** `Abusufiyan01/full-stack_chatApp`  
+**Audience:** Claude continuing the user's step-by-step DevOps learning journey.
+
+> Accuracy rule: distinguish (1) confirmed implementation, (2) user-confirmed browser behavior, (3) evidence from command output, and (4) inference. Do not turn a likely explanation into a confirmed root cause. Some older details below are reconstructed from prior project conversations and the repository's engineering notes; where exact historical output or command is not preserved, that is stated.
+
+---
+
+# 0. Instructions for Claude — read first
+
+1. This is the user's **first serious DevOps portfolio project** and is intended to become a resume-worthy capstone. The user is a BCA graduate and an intermediate DevOps learner who has mostly studied theory with some practical experience. They want hands-on practice and understanding, not just a finished result.
+2. The application already exists. The project focus is **DevOps around the application**: source control, CI, code quality/security scanning, Docker, Kubernetes, GitOps, monitoring, infrastructure as code, security, reliability, and documentation. Do not divert into adding application features unless they are necessary to verify delivery/operations.
+3. The user and Claude decide the project phases and steps together. Preserve that agreed roadmap and discuss a proposed change before changing its order or scope. This document records the state; it is not permission to perform every pending phase immediately.
+4. Teach incrementally:
+   - Give one manageable step or checkpoint at a time.
+   - Say exactly where commands run: Windows PowerShell, Jenkins EC2, Kubernetes control-plane EC2, or Kubernetes worker EC2.
+   - Explain each command the first time it appears: what it does, why it is needed, and what output to expect.
+   - Ask the user to run the step and share output before moving on.
+   - When a step is complete, explain what was accomplished and how the components work together.
+   - Troubleshoot from actual output. Do not assume a command succeeded.
+5. The user prefers to write Dockerfiles, YAML, Jenkinsfiles, and configuration themselves and have them reviewed. Do not dump complete ready-to-copy files as the default teaching style. Provide a complete block when the user explicitly asks for one or when a small exact correction is needed.
+6. User edits the GitOps repository on Windows at:
+   `C:\Devops Main project\chatapp-gitops`
+   Then pushes to GitHub and pulls on the Kubernetes control-plane EC2. The user does **not** have Kubernetes installed locally on Windows. Do not ask them to run kubectl locally.
+7. The user wants Markdown documentation in the repositories kept current. When documentation needs an update, use the connected GitHub integration if available: fetch the latest file and blob SHA first, then update; confirm the commit result. Never claim a push/update happened without tool confirmation. After a direct GitHub edit, remind the user to pull on Windows.
+8. Prefer zero-additional-cost or minimal-cost designs. Avoid proposing paid EKS, AWS Load Balancers, NAT Gateway, or Route 53 as default solutions. Discuss possible AWS costs before recommending infrastructure resizing or adding always-on services.
+9. Never ask the user to reveal passwords, tokens, private keys, Dynu update password, Secret values, kubeconfig, or live join tokens. Do not put secrets into Git, chat, screenshots, or documentation.
+10. Do not blindly reapply old values. Check the live cluster and latest repository state first. In particular, the GitOps manifests and actual cluster state can differ until Argo CD is installed.
+11. Do not claim the whole project is finished. At this snapshot, CI and Kubernetes application delivery plus external Ingress are working; Argo CD, CI-to-GitOps automation, monitoring, feature demonstrations, hardening, Terraform, and final audit remain.
+12. The user wants an explanation of each command on first introduction and wants to understand the reason for every decision. Treat this as a learning partnership, not an unattended deployment task.
+
+---
+
+# 1. Project purpose and architecture overview
+
+## 1.1 Application
+
+The existing ChatApp is a three-part application:
+
+- **Frontend:** React 18.3.1, Vite, browser application; uses Axios, Socket.IO client, and Zustand.
+- **Backend:** Node.js / Express API with Socket.IO real-time communication. Main server source noted as `src/index.js`.
+- **Database:** MongoDB.
+- The production backend serves the built frontend from `../frontend/dist` in the source architecture, although the Kubernetes deployment currently uses separate frontend and backend containers/services.
+
+Relevant backend routes/features observed in the source and project testing:
+- `/health`
+- `/api/auth` (including authentication check)
+- `/api/messages`
+- Socket.IO endpoint `/socket.io`
+- User list, conversation history, send-message operations, and real-time messaging/presence.
+
+The project is **not** primarily about building this application. It is a delivery and operations capstone using this application as the workload.
+
+## 1.2 Two-repository model
+
+1. Application source and CI pipeline:
+   `https://github.com/Abusufiyan01/full-stack_chatApp`
+2. Kubernetes manifests and operations / GitOps repository:
+   `https://github.com/Abusufiyan01/chatapp-gitops`
+
+Keep application source and deployment manifests separate. Jenkins builds application images from the application repository. The GitOps repository is the desired-state source for Kubernetes.
+
+## 1.3 Target delivery architecture
+
+Expected end-to-end flow:
+
+1. Developer changes application source in `full-stack_chatApp`.
+2. GitHub stores source.
+3. Jenkins checks out source and runs pipeline stages.
+4. SonarQube performs static analysis and Quality Gate evaluation.
+5. Trivy scans the built container image.
+6. Jenkins builds and publishes frontend/backend images to Docker Hub with immutable commit-based tags.
+7. Later phase: Jenkins updates the image tags in `chatapp-gitops` and commits the change.
+8. Argo CD (not installed yet at this snapshot) watches the GitOps repository and reconciles the Kubernetes cluster.
+9. Kubernetes schedules frontend/backend Pods and MongoDB.
+10. F5 NGINX Ingress Controller accepts external traffic and routes it to frontend/API/Socket.IO Services.
+11. Later phase: Prometheus/Grafana provide monitoring and dashboards.
+12. Later phase: Terraform codifies AWS infrastructure.
+
+At present, steps 1–6 are implemented in the CI foundation; Kubernetes application deployment and Ingress are manually applied/operated; Argo CD and automated CI-to-GitOps reconciliation are still pending.
+
+---
+
+# 2. User's workflow, learning preferences, and operational boundaries
+
+## 2.1 Where the user works
+
+- Windows PowerShell:
+  - Application repo: `C:\Devops Main project\full-stack_chatApp`
+  - GitOps repo: `C:\Devops Main project\chatapp-gitops`
+  - Edits YAML/Markdown and pushes commits.
+- Jenkins EC2: Jenkins and CI services.
+- Kubernetes control-plane EC2: kubectl, Helm, cluster administration, GitOps repo pull.
+- Kubernetes worker EC2: worker-specific tasks such as local MongoDB data directory and Dynu DDNS updater.
+
+Do not assume Windows has kubectl, kubeadm, containerd, or Helm installed.
+
+## 2.2 Git workflow
+
+The user's established workflow is:
+1. Edit in Windows PowerShell / editor.
+2. Inspect changes with `git diff`.
+3. Commit and push to GitHub.
+4. SSH to control-plane and pull the GitOps repo.
+5. Apply or inspect Kubernetes resources from the control-plane.
+
+When Git reports a non-fast-forward rejection:
+- Do not use `git push --force` as a shortcut.
+- Fetch remote commits and inspect divergence.
+- Integrate remote work safely (fast-forward or rebase when appropriate).
+- Resolve conflicts deliberately and verify the final history.
+- The user has previously encountered rejected pushes because remote README/infrastructure documentation commits were ahead of the local branch.
+
+## 2.3 Documentation and continuity
+
+- Keep `PROJECT-STATUS.md`, `MANUAL-CHANGES.md`, and this handoff document consistent.
+- `PROJECT-STATUS.md` is the concise status/roadmap.
+- `MANUAL-CHANGES.md` records manual infrastructure state that Terraform must eventually reproduce.
+- This file is the detailed historical/context handoff for Claude.
+- Update documentation only from evidence; do not state unverified work as complete.
+- If directly editing GitHub, fetch latest content and SHA first. Then confirm commit SHA. The local Windows copy must be pulled.
+
+---
+
+# 3. Infrastructure inventory
+
+## 3.1 AWS
+
+- AWS Region: `ap-south-1` (Mumbai)
+- VPC: `chatapp-vpc`
+- VPC CIDR: `172.31.0.0/16`
+- Subnet: `chatapp-subnet-1`
+- Subnet CIDR: `172.31.32.0/20`
+- Availability Zone: `ap-south-1a`
+- Security Group: `k8s-nodes-sg`
+- Control-plane EC2 name: `k8s-control-plane`
+- Worker EC2 name: `k8s-worker-1`
+- Control-plane private IP recorded: `172.31.41.228`
+- Worker private IP recorded: `172.31.34.18`
+- Both nodes: 2 vCPU and approximately 4 GiB RAM; instance type documented as `t3.medium`.
+- Ubuntu: `26.04.1`
+- Root volumes in infrastructure notes: 30 GiB gp3 (verify current EC2 console before relying on this during rebuild).
+- Both nodes in `ap-south-1a`.
+
+**Important dynamic address detail:** EC2 public IPv4 can change after Stop/Start. The worker public IP last recorded on 2026-12-24 was `13.127.252.37`, but it is not a permanent address. Dynu updates the hostname. Always re-check the current public IP and DNS before debugging connectivity.
+
+## 3.2 Security-group exposure
+
+The documented security-group rules include:
+- SSH TCP 22 was temporarily allowed from `0.0.0.0/0` because the user's public client IP changes. This is not a secure production baseline; restrict it when practical.
+- Kubernetes API TCP 6443 is allowed from the existing Jenkins security group.
+- Node-to-node traffic is allowed between instances in the same Kubernetes security group.
+- Outbound traffic allowed.
+- Worker NodePort TCP 30080 has been opened broadly for public HTTP demo access because the user's client IP changes.
+- NodePort 30443 is configured at Kubernetes Service level, but TLS is not enabled for the app.
+
+Never present broad SSH/HTTP ingress rules as ideal security practice. The public demo uses HTTP; do not use real/sensitive credentials on it.
+
+## 3.3 Kubernetes
+
+- Installation: kubeadm on EC2 (not EKS).
+- Kubernetes version: `v1.37.4` (kubeadm, kubelet, kubectl).
+- Container runtime: containerd `2.2.2`.
+- Containerd cgroup driver: systemd (`SystemdCgroup = true`).
+- Swap disabled on both nodes and in persistent swap configuration.
+- CNI: Calico `v3.33.1`, installed with Tigera Operator.
+- Pod CIDR: `192.168.0.0/16`.
+- Calico IPPool encapsulation: VXLAN.
+- Effective Calico mode: `vxlanMode: Always`.
+- Nodes were both shown Ready in latest checks.
+- Control-plane kubectl may need:
+  `--kubeconfig=/etc/kubernetes/admin.conf`
+  if the ubuntu user's kubeconfig is not set correctly.
+
+The user has not installed Kubernetes locally on Windows. All cluster operations happen from the control-plane EC2.
+
+---
+
+# 4. Journey / phase-by-phase implementation history
+
+This section preserves the sequence and key small decisions from the project conversations. It is not a claim that every historical shell command is available verbatim.
+
+## Phase 1 — Application and repositories
+
+### What was done
+- Chose the existing full-stack ChatApp as the workload for the DevOps capstone.
+- Kept the original app source repository separate from the new GitOps repository.
+- Application repository: `Abusufiyan01/full-stack_chatApp`.
+- GitOps repository: `Abusufiyan01/chatapp-gitops`.
+- The application was copied/forked from the upstream project `iemafzalhassan/full-stack_chatApp` into the user's repository.
+- Established that the learning objective is DevOps implementation rather than application feature development.
+- Inspected application technology and backend configuration requirements.
+
+### Application configuration discovered
+Backend environment names present in source:
+- `MONGODB_URI`
+- `MONGO_INITDB_ROOT_USERNAME`
+- `MONGO_INITDB_ROOT_PASSWORD`
+- `JWT_SECRET`
+- `PORT`
+- `NODE_ENV`
+- Cloudinary variables in application source:
+  - `CLOUDINARY_CLOUD_NAME`
+  - `CLOUDINARY_API_KEY`
+  - `CLOUDINARY_API_SECRET`
+
+Cloudinary profile-picture upload was deliberately skipped because it requires credentials and is not needed to demonstrate DevOps. Do not invent Cloudinary values or put credentials in Git.
+
+## Phase 2 — Docker containerization and image publishing
+
+### What was done
+- Containerized frontend and backend separately.
+- Built and published images to Docker Hub under:
+  - `abusufiyan70/chatapp-frontend`
+  - `abusufiyan70/chatapp-backend`
+- Used commit-derived tags rather than relying on mutable `latest`.
+- Kubernetes manifests reference the frontend tag `cf77b5f`.
+- Backend tag has changed during the journey: an earlier deployment used `cf77b5f`; current repository manifest references `070dfff`. The exact historical transition is not reconstructed here; use current manifest as source of truth.
+- Avoid overwriting existing image tags. Jenkins-to-GitOps automation should promote new immutable commit tags.
+
+### Current image references in repository at snapshot
+- Frontend: `abusufiyan70/chatapp-frontend:cf77b5f`
+- Backend: `abusufiyan70/chatapp-backend:070dfff`
+
+## Phase 3 — Jenkins CI server setup
+
+### Jenkins environment recorded
+- Jenkins version: `2.580.3`.
+- Custom Jenkins image: `custom-jenkins:test`.
+- Base image: `jenkins/jenkins:2.580.3-lts-jdk21`.
+- Java: JDK 21.
+- Jenkins Docker container name: `jenkins-jenkins-1`.
+- Jenkins Docker network: `ci-network`.
+- Jenkins container network alias: `jenkins`.
+- Restart policy checked as `unless-stopped`.
+- Jenkins EC2 root EBS was expanded from 20 GiB to 50 GiB; root filesystem observed about 48 GiB.
+- Jenkins host had about 3.7 GiB RAM and 2 GiB swap in earlier checks.
+- Docker version observed: `29.10.1`.
+- Git version observed on CI host: `2.47.3`.
+
+### CI stack
+- Jenkins.
+- SonarQube.
+- PostgreSQL for SonarQube.
+- Trivy.
+- Docker build/push.
+- SonarQube and PostgreSQL containers had restart policy `unless-stopped` in the checks.
+
+### Pipeline stages and outcomes
+The pipeline includes the source checkout, tool checks, SonarQube analysis, Quality Gate, Docker image build, Trivy scan, and Docker Hub publishing. The exact Jenkinsfile has evolved; fetch the latest Jenkinsfile from the application repo before changing it.
+
+Previously verified milestone:
+- Jenkins Job: `ChatApp-Pipeline`.
+- Build #43.
+- SonarQube Quality Gate passed.
+- Trivy version: `0.77.0`.
+- Critical OS vulnerability gate used.
+- Library findings were reported but were not all configured as blocking failures.
+
+### Known quality limitation
+- An 80% code-coverage requirement was not enforced because the app did not have an appropriate automated test suite producing coverage.
+- Do not describe the project as having 80% coverage.
+- Add tests/coverage reporting before enforcing a meaningful coverage threshold.
+
+### Troubleshooting / operations lessons
+- SonarQube webhook connectivity to Jenkins was investigated using container logs.
+- Jenkins/SonarQube connectivity depends on correct Docker network aliases and current host/container addresses.
+- A Jenkins/SonarQube connection issue was traced to the Jenkins EC2 private IP changing after the instance was restarted. The private IP was updated where needed.
+- When an EC2 instance is restarted, check its current private/public IP and any integrations configured with the old IP before assuming the application/service itself is broken.
+- Avoid installing tools just for convenience when existing tools provide the needed evidence.
+
+## Phase 4 — SonarQube and Trivy quality/security scanning
+
+### What was done
+- Integrated SonarQube analysis with Jenkins.
+- Configured a Quality Gate and pipeline wait/decision.
+- Verified a passing Quality Gate in Jenkins Build #43.
+- Integrated Trivy image scanning.
+- Added a critical OS vulnerability gate.
+- Documented that library vulnerabilities and OS package findings are not identical; the gate's exact scope matters.
+- Deferred coverage enforcement until coverage reports exist.
+
+### Learning notes
+- SonarQube static analysis is not a substitute for runtime tests.
+- A passing Quality Gate only means the configured conditions passed.
+- Trivy output must be interpreted against the configured policy and image contents.
+- Never claim zero vulnerabilities if only a critical OS gate is enforced.
+
+## Phase 5 — AWS networking and kubeadm cluster
+
+### AWS network setup
+- Created/used VPC `chatapp-vpc`.
+- Created/used subnet `chatapp-subnet-1` in `ap-south-1a`.
+- Configured security group `k8s-nodes-sg`.
+- Launched control-plane and worker EC2 instances.
+- Configured connectivity between nodes and control-plane API.
+- Kubernetes API access from Jenkins was allowed via security-group relationship as documented.
+
+### Node preparation
+Both nodes were prepared for kubeadm:
+- Ubuntu hosts.
+- Swap disabled.
+- containerd installed/configured.
+- systemd cgroup driver enabled.
+- Kubernetes components installed at the same version and package upgrades held.
+
+### Control-plane initialization
+The recorded initialization command was:
+
+```bash
+sudo kubeadm init \
+  --apiserver-advertise-address=172.31.41.228 \
+  --pod-network-cidr=192.168.0.0/16
+```
+
+After init:
+- Configured kubectl access for the ubuntu user using `/etc/kubernetes/admin.conf`.
+- Generated a worker join command on control plane.
+- Joined worker using the generated kubeadm command.
+- The actual bootstrap token and discovery hash are intentionally not stored in this document.
+
+### Calico installation
+- Installed Calico `v3.33.1` using Tigera Operator.
+- Initial IPPool mode used `VXLANCrossSubnet`.
+- Cross-node networking / CoreDNS service DNS timeouts were encountered.
+- Changed Calico IPPool configuration to VXLAN mode `Always`.
+- After this, cross-node Pod networking and Kubernetes Service DNS began working.
+- CoreDNS and application Service DNS checks subsequently succeeded.
+- Both nodes reached Ready.
+
+### Important troubleshooting lesson
+If Pod-to-Service DNS or cross-node Pod traffic fails:
+- Check node readiness and Calico Pod health.
+- Check IPPool encapsulation configuration.
+- Test service DNS from a Pod.
+- Do not immediately blame the application or MongoDB if DNS/networking is failing underneath it.
+
+## Phase 6 — GitOps repository foundation and MongoDB
+
+### Repository structure established
+The GitOps repository grew to include:
+- `.gitignore`
+- `MANUAL-CHANGES.md`
+- `namespace/chatapp.yaml`
+- `mongodb/`
+- `backend/`
+- `frontend/`
+- `ingress/`
+- `nginx-ingress/`
+- Other project README/status documentation.
+
+The exact current tree should be checked with GitHub or `git ls-tree`; the list above is a functional overview.
+
+### Secret hygiene
+- Real environment files are excluded using `.gitignore`.
+- `*.env` ignored.
+- `*.env.example` allowed/tracked.
+- `secrets/` ignored.
+- Real MongoDB/backend secret files were created locally on the control-plane during manual setup but were not meant to be committed.
+- Examples are placeholders only.
+- The user checked that `backend/backend-secret.env` and `mongodb/mongo-secret.env` were ignored/untracked.
+- Never ask for or print their contents.
+
+### MongoDB namespace and credentials
+- Namespace: `chatapp`.
+- Secret: `mongo-root-credentials`.
+- MongoDB root username/password supplied from a protected local environment file at setup time.
+- Backend uses an application DB user with read/write permissions on database `chatApp`.
+- Root and application credentials were kept separate.
+- Backend connection uses `authSource=chatApp` (important fix below).
+
+### MongoDB persistent storage design
+- Local storage directory on worker: `/mnt/chatapp-mongodb`.
+- Directory owner UID/GID: `999:999`.
+- Permissions: `700`.
+- StorageClass: `chatapp-local`.
+- Provisioner: `kubernetes.io/no-provisioner`.
+- Volume binding mode: `WaitForFirstConsumer`.
+- PersistentVolume: `chatapp-pv`.
+- Capacity: `5Gi`.
+- Access mode: `ReadWriteOnce`.
+- Reclaim policy: `Retain`.
+- Node affinity pins the PV to `k8s-worker-1`.
+- PVC: `mongo-pvc`, observed Bound to the PV.
+
+This is node-local storage. `Retain` does not equal backup or high availability. If the worker or its underlying disk is lost, MongoDB data can be lost. Backup/restore is still pending.
+
+### MongoDB image and security hardening
+The MongoDB Deployment was hardened during the journey:
+- Image pinned by digest, recorded as `mongo@sha256:34be06c7...695bf236` (fetch current manifest for the complete exact digest).
+- Runs as UID/GID 999 (non-root).
+- Capabilities dropped.
+- RuntimeDefault seccomp profile.
+- Resource requests recorded in historical deployment: 100m CPU / 512Mi memory.
+- Limits recorded: 500m CPU / 1Gi memory.
+- Startup/readiness/liveness probes were added/tuned.
+- Recreate strategy used for MongoDB to avoid multiple writers against the local RWO volume.
+- Secret name `mongo-root-credentials`.
+
+A prior commit `a3829e2` was named **Harden MongoDB deployment and document storage setup**. It included MongoDB digest pinning/hardening, resource/probe updates, PV/PVC/storage documentation, and Secret ignore/example hygiene. Check Git history for exact file-level changes.
+
+### MongoDB troubleshooting: authentication
+- Backend initially failed MongoDB authentication.
+- Investigated the URI and database authentication context.
+- Corrected URI to include `authSource=chatApp`.
+- Recreated/updated the backend Secret with the corrected URI.
+- Backend then connected successfully.
+- Do not paste actual URI or password into Git or chat.
+
+## Phase 7 — Backend and frontend Kubernetes deployments
+
+### Namespace
+- All application workloads are in namespace `chatapp`.
+- Namespace manifest: `namespace/chatapp.yaml`.
+
+### Backend ConfigMap
+- ConfigMap name: `chatapp-backend-config`.
+- Values:
+  - `PORT=5001`
+  - `NODE_ENV=production`
+
+### Backend Secret
+- Secret name: `chatapp-backend-secret`.
+- Keys:
+  - `MONGODB_URI`
+  - `JWT_SECRET`
+- Values are not documented or committed.
+- Cloudinary variables are present in source but are not configured in the Kubernetes Secret; profile-picture upload is deliberately skipped.
+
+### Backend Deployment
+- Deployment name: `chatapp-backend`.
+- Namespace: `chatapp`.
+- Replicas: 1.
+- Container port: 5001.
+- Current repository image tag at this snapshot: `abusufiyan70/chatapp-backend:070dfff`.
+- Image pull policy: `IfNotPresent`.
+- Resource requests: 100m CPU / 256Mi memory.
+- Resource limits: 500m CPU / 512Mi memory.
+- Liveness probe: HTTP GET `/health` on port 5001.
+- Readiness probe: exec-based Node script calls `http://127.0.0.1:5001/health` and requires both HTTP success and JSON `database === "connected"`.
+- Env values from Secret and ConfigMap.
+
+Why readiness differs from liveness:
+- The backend `/health` endpoint can return HTTP 200 even if the database is disconnected.
+- Liveness asks whether the process/HTTP server is alive.
+- Readiness asks whether the backend is ready to serve application requests, including DB connectivity.
+- Therefore readiness checks the database status explicitly.
+
+### Backend Service
+- Service name: `chatapp-backend`.
+- Type: ClusterIP.
+- Port/target port: 5001.
+- Selector: `app: chatapp-backend`.
+- Earlier verification showed a backend endpoint such as `192.168.230.29:5001`; later endpoint IPs changed as Pods were recreated. Always inspect current EndpointSlices/Endpoints rather than hardcoding Pod IPs.
+
+### Backend verification performed
+- Checked Pod status and logs.
+- Checked Service and endpoint.
+- Tested service DNS and in-cluster HTTP health.
+- Earlier response was:
+  `{"status":"healthy","database":"connected","environment":"production"}`
+  with HTTP 200.
+- Confirmed MongoDB connectivity and DB authentication after authSource fix.
+
+### Frontend Deployment
+- Deployment name: `chatapp-frontend`.
+- Namespace: `chatapp`.
+- Replicas: 2.
+- Image: `abusufiyan70/chatapp-frontend:cf77b5f`.
+- Image pull policy: `IfNotPresent`.
+- Container port: 80.
+- Resource requests: 50m CPU / 64Mi memory.
+- Resource limits: 250m CPU / 128Mi memory.
+- Liveness and readiness probes: HTTP GET `/` on port 80.
+- Two frontend Pod endpoints were observed on the frontend Service.
+
+### Frontend Service
+- Service name: `chatapp-frontend`.
+- Type: ClusterIP.
+- Service port: 80.
+- Selects frontend Pods.
+
+### Nginx reverse proxy
+- Frontend Nginx proxies API and Socket.IO paths to `chatapp-backend:5001`.
+- Kubernetes Service DNS is used rather than Pod IP.
+- This lets frontend Pods reach backend Service independent of backend Pod IP.
+- In the later F5 Ingress setup, the Ingress also has direct routes for `/api` and `/socket.io` to the backend, and `/` to the frontend. Preserve consistency with the current Ingress and Nginx config.
+
+### Application testing
+The user tested the application in the browser:
+- Registration/login.
+- User list and conversations.
+- Two-user messaging.
+- Real-time messaging / presence.
+- The app worked through the earlier temporary port-forward/SSH tunnel path.
+- After external Ingress was configured, user again confirmed the app and chat worked through the public Dynu URL.
+
+### Socket.IO scaling constraint
+- Backend is one replica.
+- Socket.IO state is in memory.
+- Do not scale backend to multiple replicas without considering sticky sessions and/or a shared Socket.IO adapter such as Redis. Redis was not in the current scope/cluster.
+- Frontend has two replicas and can scale independently within resource capacity.
+
+---
+
+# 5. Phase 8 — F5 NGINX Ingress, NodePort, Dynu DNS and external access
+
+This phase is **complete for the current HTTP demo** as of 2026-12-24.
+
+## 5.1 Why Ingress was selected
+
+- A kubeadm cluster on EC2 does not automatically have AWS cloud-controller integration to provision a working Service type LoadBalancer.
+- The user wanted to avoid paid AWS Load Balancer cost.
+- Chosen architecture: F5 NGINX Ingress Controller exposed using NodePort on the worker, with a Dynu hostname resolving to the worker's current public IPv4.
+- No EKS, paid ALB/NLB, Route 53, or NAT Gateway was added.
+
+## 5.2 Important controller distinction
+
+The installed controller is **F5 NGINX Ingress Controller**, not the community `ingress-nginx` controller.
+
+Evidence:
+- IngressClass controller string: `nginx.org/ingress-controller`.
+- Helm chart OCI reference: `oci://ghcr.io/nginx/charts/nginx-ingress`.
+- Chart version: `2.9.2`.
+- Controller/application version: `5.8.2`.
+
+Do not substitute community ingress-nginx annotations or chart settings. The current annotations use F5 NGINX syntax.
+
+## 5.3 Helm installation
+
+- Helm version observed: `v4.3.0`.
+- Helm release: `nginx-ingress`.
+- Namespace: `nginx-ingress`.
+- Chart: `oci://ghcr.io/nginx/charts/nginx-ingress`.
+- Chart version: `2.9.2`.
+- Controller version: `5.8.2`.
+- Values file: `nginx-ingress/values.yaml`.
+
+Reproducible installation/upgrade command recorded in `MANUAL-CHANGES.md`:
+
+```bash
+helm upgrade --install nginx-ingress oci://ghcr.io/nginx/charts/nginx-ingress \
+  --version 2.9.2 \
+  --namespace nginx-ingress \
+  --create-namespace \
+  --values nginx-ingress/values.yaml
+```
+
+The exact initial historical shell command is not guaranteed to have used these exact line breaks; this is the documented reproducible equivalent.
+
+## 5.4 Helm values and controller Service
+
+Current values configure:
+- `controller.replicaCount: 1`
+- IngressClass name `chatapp-nginx`
+- IngressClass created by chart.
+- Not default IngressClass.
+- Watch namespace restricted to `chatapp`.
+- Service type `NodePort`.
+- `externalTrafficPolicy: Cluster`.
+- HTTP service port 80, NodePort 30080, target 80.
+- HTTPS service port 443, NodePort 30443, target 443.
+
+Controller Service as observed:
+- Name: `nginx-ingress-controller`.
+- Namespace: `nginx-ingress`.
+- Type: NodePort.
+- ClusterIP: `10.109.252.249` (historical observation; may change if recreated).
+- Ports: `80:30080/TCP`, `443:30443/TCP`.
+- Controller Deployment: `nginx-ingress-controller`.
+- Controller replica: 1.
+
+The HTTPS NodePort exists, but no application TLS configuration/certificate is currently enabled. Public URL is HTTP.
+
+## 5.5 IngressClass
+
+Observed command:
+`kubectl get ingressclass`
+
+Output:
+```
+NAME            CONTROLLER
+chatapp-nginx   nginx.org/ingress-controller
+```
+
+This confirms the class is owned by F5 NGINX controller.
+
+## 5.6 ChatApp Ingress
+
+- Ingress resource: `chatapp-ingress`.
+- Namespace: `chatapp`.
+- IngressClass: `chatapp-nginx`.
+- Host: `mychatapp.mywire.org`.
+- Annotations:
+  - `nginx.org/proxy-read-timeout: "3600s"`
+  - `nginx.org/proxy-send-timeout: "3600s"`
+  - `nginx.org/websocket-services: "chatapp-backend"`
+
+Routes:
+| Path | Backend Service | Port |
+|---|---|---:|
+| `/api` | `chatapp-backend` | 5001 |
+| `/socket.io` | `chatapp-backend` | 5001 |
+| `/` | `chatapp-frontend` | 80 |
+
+The ingress class is explicitly set in the resource. The hostname is explicitly set. The Ingress has no cloud LoadBalancer address; that is expected in this NodePort architecture.
+
+## 5.7 Historical Ingress validation issue
+
+A previous event stated:
+`chatapp/chatapp-ingress was rejected: with error: spec.rules[0].host: Required value`
+
+This was a historical event from an earlier invalid/hostless Ingress configuration. The current Ingress has the host `mychatapp.mywire.org`, and subsequent controller events reported `AddedOrUpdated`. Do not mistake the old warning for the current state.
+
+The current `kubectl describe ingress chatapp-ingress -n chatapp` output on 2026-12-24 showed:
+- IngressClass `chatapp-nginx`.
+- Host `mychatapp.mywire.org`.
+- Correct three routes.
+- Backend endpoint `192.168.230.59:5001`.
+- Frontend endpoints `192.168.230.53:80` and `192.168.230.57:80`.
+
+Pod endpoint IPs are ephemeral and will change on rescheduling.
+
+## 5.8 Dynu DNS and DDNS automation
+
+- DNS provider: Dynu.
+- Hostname: `mychatapp.mywire.org`.
+- Last confirmed worker public IP: `13.127.252.37` on 2026-12-24.
+- DNS lookup from control-plane returned the worker public IP.
+- Public application URL: `http://mychatapp.mywire.org:30080`.
+- User opened this URL in Windows browser and confirmed it worked.
+- Control-plane curl to URL returned HTTP 200.
+
+Why DDNS is needed:
+- EC2 auto-assigned public IPv4 can change after Stop/Start.
+- Dynu hostname should follow the worker's current public IPv4.
+- DDNS does not reserve a static address; it updates the hostname after IP changes.
+
+### Worker-side Dynu updater files
+
+Configured manually on `k8s-worker-1`:
+- Credentials/config file: `/etc/dynu-ddns/curl.conf`
+  - root-owned
+  - mode 0600
+  - contains Dynu username and separate IP Update Password (secret; do not request or expose).
+- Script: `/usr/local/sbin/dynu-update.sh`
+  - root-owned
+  - mode 0700.
+- systemd service: `/etc/systemd/system/dynu-update.service`.
+- systemd timer: `/etc/systemd/system/dynu-update.timer`.
+
+Behavior:
+- Script calls Dynu HTTPS IP update endpoint using protected curl config.
+- Accepts successful responses beginning with `good` or `nochg`.
+- Logs through syslog identifier `dynu-ddns`.
+- Timer runs two minutes after boot and every five minutes thereafter.
+- Timer was enabled and shown active/waiting.
+- Manual API test returned `good 13.127.252.37`.
+- Later journal output showed `nochg`, meaning address had not changed.
+
+Useful commands on worker:
+```bash
+systemctl status dynu-update.timer
+systemctl list-timers dynu-update.timer
+sudo journalctl -t dynu-ddns -n 20 --no-pager
+sudo systemctl status dynu-update.service
+```
+
+Security detail:
+- An initial script attempt could not read root-protected curl config when run as ubuntu.
+- Fixed by executing curl as root.
+- The Dynu password must remain in root-only config. Never paste it into chat, terminal screenshots, Git, or Markdown.
+
+## 5.9 External traffic/security
+
+- AWS security group allows TCP 30080 inbound to worker.
+- Current demo rule was broad because user's client IP changes.
+- Narrow the CIDR when practical.
+- Public HTTP only; TLS is not active.
+- Do not use real or sensitive credentials on public demo.
+- NodePort 30443 exists but is not evidence of TLS being configured.
+
+## 5.10 Final live verification on 2026-12-24
+
+User ran from Kubernetes control-plane:
+
+### IngressClass
+```
+NAME            CONTROLLER
+chatapp-nginx   nginx.org/ingress-controller
+```
+
+### Ingress
+`kubectl describe ingress chatapp-ingress -n chatapp` showed:
+- host `mychatapp.mywire.org`
+- `/api -> chatapp-backend:5001`
+- `/socket.io -> chatapp-backend:5001`
+- `/ -> chatapp-frontend:80`
+- live endpoints for backend and both frontend replicas.
+- Historical Rejected warning and later AddedOrUpdated event.
+
+### Controller Service
+`kubectl get svc -n nginx-ingress` showed:
+```
+nginx-ingress-controller   NodePort   10.109.252.249   <none>   80:30080/TCP,443:30443/TCP
+```
+
+### Controller access logs
+`kubectl logs deployment/nginx-ingress-controller -n nginx-ingress --since=10m` showed:
+- `GET /` HTTP 304 (normal cache validation).
+- `GET /api/auth/check` HTTP 200.
+- `GET /api/messages/users` HTTP 200 or 304.
+- `GET /api/messages/<id>` HTTP 200.
+- `POST /api/messages/send/<id>` HTTP 201.
+- Socket.IO polling requests HTTP 200.
+- Socket.IO request with `transport=websocket` returned **HTTP 101**.
+
+**Interpretation:** HTTP 101 Switching Protocols is direct access-log evidence that the WebSocket upgrade succeeded through the Ingress controller. This is stronger than simply assuming WebSocket support from a working UI. User also confirmed real-time chat worked in the browser.
+
+Phase 8 is therefore complete for the current HTTP demo.
+
+---
+
+# 6. Resource sizing and cluster capacity observations
+
+The user investigated resource sizing rather than arbitrarily adding controller limits.
+
+## 6.1 Worker node capacity snapshot
+
+From `kubectl describe node k8s-worker-1`:
+- CPU capacity: 2 cores.
+- Memory capacity: approximately 3,902,812 KiB.
+- Allocatable memory: approximately 3,800,412 KiB.
+- Allocatable CPU: 2 cores.
+- Worker Ready.
+- MemoryPressure False.
+- DiskPressure False.
+- PIDPressure False.
+
+From `free -h`:
+- Total RAM about 3.7 GiB.
+- Used about 1.1 GiB.
+- Free about 347 MiB.
+- Buff/cache about 2.6 GiB.
+- Available about 2.7 GiB.
+- Swap 0.
+
+## 6.2 Allocated Pod resources snapshot
+
+Reported non-terminated worker Pods included:
+- Calico node and CSI driver (no resource requests in the snapshot).
+- Backend: request 100m CPU / 256Mi memory; limits 500m / 512Mi.
+- Two frontend replicas: each request 50m / 64Mi; limits 250m / 128Mi.
+- MongoDB: request 100m / 512Mi; limits 500m / 1Gi.
+- kube-proxy (no requests in snapshot).
+- NGINX controller: request 100m CPU / 128Mi memory; no limits.
+
+Aggregate worker allocation:
+- CPU requests 400m (20%).
+- CPU limits 1500m (75%).
+- Memory requests 1Gi (27%).
+- Memory limits 1792Mi (48%).
+
+## 6.3 NGINX controller resource observation
+
+Using `ctr` because `crictl` was not installed:
+`sudo ctr -n k8s.io tasks metrics <container-id>`
+
+Observed:
+- memory usage 101,392,384 bytes, approximately 96.7 MiB.
+- memory usage limit reported UINT64_MAX (unlimited).
+- CPU throttling 0.
+- pids.current 12.
+- Cumulative CPU usage was reported by ctr metrics.
+
+No need to install crictl solely for this check; ctr was available.
+
+## 6.4 Metrics Server
+
+- `kubectl top nodes/pods -A` failed with `Metrics API not available`.
+- Metrics Server is not installed/available.
+- Do not pretend `kubectl top` works.
+- It was not installed just for this one check.
+
+## 6.5 Decision
+
+Keep NGINX controller requests at:
+- CPU 100m.
+- Memory 128Mi.
+
+Do not add memory/CPU limits from one instantaneous measurement. Controller memory was ~96.7Mi, roughly 76% of its 128Mi request, and worker had about 2.7Gi available at that moment. Reassess with sustained observation and cluster growth before setting limits. Current values file has no explicit resource limits.
+
+---
+
+# 7. Node reboot / SandboxChanged investigation
+
+This is a useful troubleshooting case and must be described carefully.
+
+## 7.1 Observed facts
+
+- Control-plane `uptime -s`: `2026-12-24 08:23:52`.
+- Worker `uptime -s`: `2026-12-24 08:23:52`.
+- Worker `who -b`: system boot `2026-12-24 08:23`.
+- Worker containerd service active since approximately `2026-12-24 08:23:58 UTC`.
+- NGINX previous container termination was at approximately `08:23:58`, with current container started `08:24:53`.
+- Several Kubernetes system Pods had restart counts around 10–22.
+- MongoDB had 6 restarts, frontend replicas had 7 each, backend had 0, NGINX had 3 at the observed time.
+- All current Pods were Running/Ready in the supplied snapshot except a completed old mongo auth-check Pod.
+- NGINX last state showed Reason Unknown, exit code 255.
+- `kubectl get events -A --sort-by=.metadata.creationTimestamp | grep -iE 'SandboxChanged|Killing|Started'` returned no useful output; old event had aged out/not been available.
+- Worker containerd service was active; no obvious failure in `systemctl status containerd`.
+- Containerd journal query around the reboot was suggested but had not yet been run in the captured context:
+  `sudo journalctl -u containerd --since "2026-12-24 08:15:00" --until "2026-12-24 08:35:00" --no-pager`.
+
+## 7.2 Interpretation
+
+Both EC2 nodes having the same boot timestamp and worker containerd starting seconds later strongly supports a coordinated EC2 node reboot as the explanation for the broad Pod/container restart wave.
+
+However:
+- The initiating action/root cause is unknown.
+- The historical SandboxChanged event was not recovered.
+- Do not say conclusively whether a person, AWS action, host event, or another process initiated the restart.
+- If root-cause attribution matters, inspect EC2 instance state history, EC2 system logs, and CloudTrail for the time window.
+
+Current status: cluster recovered and Pods were Ready; root cause/initiator remains unknown.
+
+---
+
+# 8. Current GitOps repository map and important files
+
+Check the live GitHub repository or local tree before assuming paths/SHAs. The following are known files and responsibilities.
+
+## 8.1 Root-level documentation/config
+
+- `PROJECT-STATUS.md`: concise roadmap, milestone status, known limitations, next steps.
+- `MANUAL-CHANGES.md`: manual AWS/worker/Kubernetes configuration that Terraform must eventually reproduce.
+- `CLAUDE-PROJECT-HANDOFF.md`: this detailed Claude context/history handoff.
+- `.gitignore`: ignores real environment files and secrets directories while allowing examples.
+- `README.md`: project overview / setup notes.
+
+## 8.2 Namespace
+
+- `namespace/chatapp.yaml`: creates namespace `chatapp`.
+
+## 8.3 MongoDB
+
+Known file family:
+- `mongodb/deployment.yaml`
+- `mongodb/service.yaml`
+- `mongodb/pv.yaml`
+- `mongodb/pvc.yaml`
+- `mongodb/storageclass.yaml`
+- `mongodb/mongo-secret.env.example`
+- `mongodb/README.md`
+
+Secret object created manually:
+- `mongo-root-credentials`
+
+## 8.4 Backend
+
+Known file family:
+- `backend/deployment.yaml`
+- `backend/service.yaml`
+- `backend/configmap.yaml`
+- `backend/backend-secret.env.example`
+
+Secret object created manually:
+- `chatapp-backend-secret`
+
+## 8.5 Frontend
+
+- `frontend/deployment.yaml`
+- `frontend/service.yaml`
+- frontend Nginx configuration is part of the frontend image/source build; check the application repository for exact source path and current contents.
+
+## 8.6 Ingress
+
+- `ingress/chatapp-ingress.yaml`
+
+## 8.7 F5 NGINX Helm values
+
+- `nginx-ingress/values.yaml`
+
+Important: path is `nginx-ingress`, not `ingress-nginx`. The old `ingress-nginx/values.yaml` path was checked and returned 404; current file exists under `nginx-ingress/values.yaml`.
+
+## 8.8 Secret handling
+
+- Never commit real `*.env`.
+- Never commit `secrets/`.
+- Keep `*.env.example` tracked with placeholders only.
+- Kubernetes Secret values are created manually/securely.
+- The handoff intentionally contains no secret values.
+
+---
+
+# 9. Current state snapshot (2026-12-24)
+
+## 9.1 Git / docs
+
+Immediately before this handoff was created, the user reported from Windows PowerShell:
+
+```
+On branch main
+Your branch is up to date with 'origin/main'.
+nothing to commit, working tree clean
+* main d33ad41 [origin/main] Configure Dynu hostname for ChatApp
+origin https://github.com/Abusufiyan01/chatapp-gitops.git (fetch)
+origin https://github.com/Abusufiyan01/chatapp-gitops.git (push)
+```
+
+After that report, the documentation was updated directly on GitHub:
+- `PROJECT-STATUS.md` updated with Ingress completion and roadmap corrections; commit `5718d2152d95dc45ecf3c974253053524c0df44c`.
+- `MANUAL-CHANGES.md` updated with Helm/controller details, Ingress/WebSocket verification, resource sizing decision, and reboot findings; commit `8ed76e5e43b3f549f21a3f1de0675b9839ea7d2d`.
+- This file is being added as a separate commit after those updates.
+
+**Important:** the user's Windows checkout is now behind these direct GitHub commits until they run:
+```powershell
+git pull --ff-only origin main
+git status
+```
+Run these in Windows PowerShell from `C:\Devops Main project\chatapp-gitops`.
+
+## 9.2 Kubernetes workload snapshot
+
+Known intended/observed state:
+- Namespace `chatapp`.
+- MongoDB Deployment 1 replica, PVC Bound.
+- Backend Deployment 1 replica.
+- Frontend Deployment 2 replicas.
+- F5 NGINX controller 1 replica in namespace `nginx-ingress`.
+- All reported Running/Ready in latest checks, except completed old Mongo auth-check Pod.
+- Backend Service `chatapp-backend`, port 5001.
+- Frontend Service `chatapp-frontend`, port 80.
+- Mongo Service `mongo`, port 27017.
+- Ingress `chatapp-ingress`.
+- Controller Service NodePort 30080 and 30443.
+
+Do a fresh live check before acting because Pods, endpoints, IPs, restarts, and EC2 public IP can change.
+
+## 9.3 External application
+
+- Public URL: `http://mychatapp.mywire.org:30080`.
+- User confirmed application works from browser.
+- User confirmed registration/login and real-time chat in prior tests.
+- Controller logs on 2026-12-24 show API requests 200/201 and WebSocket upgrade 101.
+- HTTP only; no TLS.
+
+## 9.4 Completed phases at this snapshot
+
+| Area | Status |
+|---|---|
+| Existing app and separate repos | Complete |
+| Docker frontend/backend images | Complete |
+| Jenkins CI foundation | Complete |
+| SonarQube and Quality Gate | Complete with test coverage limitation |
+| Trivy scan | Integrated; critical OS gate |
+| AWS VPC/EC2/kubeadm cluster | Complete for current manually provisioned setup |
+| Calico cross-node networking and DNS | Working after VXLAN Always change |
+| MongoDB Deployment and local PV/PVC | Deployed and verified |
+| Backend Deployment/Service/health/readiness | Deployed and verified |
+| Frontend Deployment/Service, two replicas | Deployed and tested |
+| F5 NGINX Ingress controller via Helm | Installed |
+| Ingress host and routing | Verified |
+| Dynu DDNS updater | Installed, enabled, tested |
+| External app access | User-confirmed working |
+| API through Ingress | Access-log evidence 200/201 |
+| WebSocket through Ingress | Access-log evidence 101 |
+| Argo CD | Not installed |
+| Jenkins-to-GitOps automation | Not implemented |
+| Prometheus/Grafana | Not installed |
+| Terraform | Not implemented |
+| Backup/restore | Not yet demonstrated |
+| TLS | Not configured |
+| Full hardening | Pending |
+| Full final audit | Pending |
+
+---
+
+# 10. Problems encountered and fixes — consolidated troubleshooting journal
+
+This is the short issue/solution index. See relevant phase sections for details.
+
+| # | Problem | Diagnosis / fix | Result |
+|---:|---|---|---|
+| 1 | Calico cross-node networking / CoreDNS Service DNS timeouts | Changed Calico IPPool VXLAN mode from CrossSubnet to Always. | Cross-node networking and DNS began working. |
+| 2 | MongoDB authentication error from backend | Corrected MongoDB URI auth database with `authSource=chatApp`; recreated backend Secret without exposing values. | Backend connected to MongoDB. |
+| 3 | MongoDB data needs persistence | Local PV/PVC on worker with no-provisioner StorageClass and WaitForFirstConsumer; prepared path with UID/GID 999 and mode 700. | PVC Bound; data persists on that worker's local storage, but no HA/backup. |
+| 4 | Backend health endpoint returns 200 even if DB down | Separate readiness probe checks JSON database status; liveness remains HTTP. | Pod readiness depends on DB connection. |
+| 5 | GitOps secrets could accidentally be committed | Ignore `*.env` and `secrets/`; allow `*.env.example`. | Real env files remain untracked; templates can be versioned. |
+| 6 | Git push rejected (remote has commits) | Fetch remote and integrate safely; avoid force push. | User subsequently had clean synchronized main before latest direct documentation commits. |
+| 7 | Frontend/Socket.IO backend routing | Nginx reverse proxy uses Service DNS; Ingress routes API/Socket.IO to backend. | Application requests and WebSocket succeed. |
+| 8 | F5 Ingress initially rejected hostless rule | Corrected Ingress to include host `mychatapp.mywire.org`; later controller event AddedOrUpdated. | Current Ingress accepted and routes correctly. |
+| 9 | External IP changes after EC2 restart | Dynu DDNS updater on worker, protected curl config and systemd timer. | Hostname tracks current worker public IP when updater runs. |
+| 10 | Dynu script couldn't read protected config as ubuntu | Run curl/script as root; keep config root-only. | Manual update and timer `nochg` succeeded. |
+| 11 | Need evidence that WebSocket works through Ingress | Read F5 NGINX access logs; Socket.IO `transport=websocket` returned 101. | WebSocket upgrade independently verified in logs. |
+| 12 | kubectl top unavailable | Metrics API not available; Metrics Server absent. Use node describe/free/ctr for current resource checks. | No unsupported claim of Metrics Server metrics. |
+| 13 | NGINX resource sizing uncertain | Measured about 96.7Mi controller memory; worker had ~2.7Gi available, no pressure. Keep 100m/128Mi requests; no arbitrary limits. | Conservative resource request decision. |
+| 14 | SandboxChanged/restart wave | Both nodes booted at same time; containerd started immediately after worker boot. | Strong reboot correlation; initiating cause unknown. |
+| 15 | Jenkins/SonarQube integration after EC2 restart | Private IP of Jenkins EC2 changed; update dependent integration/config. | Reminder to verify IP after stop/start. |
+
+---
+
+# 11. Pending roadmap — recommended order
+
+This is the current intended order, not a mandate to skip the user's phase-by-phase learning checkpoints.
+
+## Phase 9 — Argo CD and GitOps reconciliation
+Goal:
+- Install Argo CD in a suitable namespace (commonly `argocd`).
+- Configure it to watch `Abusufiyan01/chatapp-gitops`.
+- Decide the exact path(s) to sync (application manifests, and whether third-party Helm chart config is managed separately).
+- Create an Application resource.
+- Understand automated vs manual sync, self-heal, prune, health status, drift, and rollback.
+- First prove Argo CD can reconcile the current manifests without unintentionally changing the running application.
+- Protect initial admin access and credentials.
+- Resource budget is tight; inspect control-plane/worker capacity before adding Argo CD components. The user previously considered resizing worker to t3.large before Argo CD/monitoring, but that resize was not confirmed as completed. Check actual EC2 instance types/cost before recommending.
+
+## Phase 10 — Jenkins-to-GitOps automation
+Goal:
+- Jenkins builds and scans images.
+- Jenkins publishes unique immutable commit tags.
+- Jenkins updates only the intended image tag(s) in GitOps manifests.
+- Jenkins commits/pushes the change with a dedicated least-privilege GitHub credential.
+- Argo CD notices the Git commit and deploys.
+- Demonstrate a full source commit -> CI -> image -> GitOps commit -> Argo CD sync -> running new version flow.
+- Avoid storing a broad personal access token in plaintext or logs.
+- Avoid mutating the GitOps repo from an untrusted pull-request context.
+
+## Phase 11 — Monitoring with Prometheus and Grafana
+Goal:
+- Monitor node, Pod, and cluster health.
+- Deploy Prometheus and Grafana with resource budget in mind.
+- Decide metrics source (e.g., kube-state-metrics, node exporter, kubelet/cAdvisor scrape) based on supported chart/cluster versions.
+- Build useful dashboards and a few meaningful alerts.
+- Metrics Server is currently absent; distinguish Metrics Server resource metrics from Prometheus observability.
+- Avoid blindly installing a huge default monitoring stack on a 2-node ~4Gi worker without sizing and retention decisions.
+
+## Phase 12 — Kubernetes feature demonstrations
+Potential learning demos to agree with the user:
+- Rolling update and rollout status/history/undo.
+- Safe rollback.
+- Replica scaling (frontend; backend only with Socket.IO caveat).
+- ConfigMap update behavior.
+- Secret handling and RBAC.
+- Liveness/readiness/startup probes.
+- Pod scheduling and node affinity.
+- Taints/tolerations if appropriate.
+- PVC lifecycle and storage behavior.
+- Resource requests/limits and observing pressure.
+- Troubleshooting CrashLoopBackOff, ImagePullBackOff, Pending Pods, DNS, endpoints, events, logs.
+- Ingress routing and WebSocket evidence.
+Do not add features merely for a checklist; each exercise should teach a real Kubernetes concept and be documented.
+
+## Phase 13 — Hardening
+Potential tasks:
+- Restrict SSH source CIDR.
+- Restrict NodePort source CIDR where possible or use a safer access method.
+- TLS/HTTPS for public demo if a domain/certificate route is selected without unwanted cost.
+- Review Kubernetes RBAC and Secret access.
+- Consider encryption at rest for Kubernetes Secrets.
+- Add image provenance/signing or secret scanning only if within agreed scope.
+- Add MongoDB backup and test restore.
+- Define resource policies based on observations.
+- Consider pod security context and security contexts for app workloads.
+- Review container image tags/digests and patch process.
+- Document firewall and public endpoint risk.
+Do not introduce excluded tools without user agreement.
+
+## Phase 14 — Terraform
+Goal:
+- Codify VPC, subnet, security group, EC2 instances, and relevant network rules.
+- Reproduce worker MongoDB directory setup (UID/GID 999, mode 700).
+- Reproduce node bootstrap prerequisites and cluster creation workflow.
+- Decide how to manage kubeadm join and sensitive data without embedding secrets in Terraform source.
+- Protect remote state and credentials.
+- Avoid destroying/recreating the current cluster until a safe migration/rebuild plan and backup exist.
+- Keep costs controlled.
+
+## Phase 15 — Final end-to-end audit and documentation
+- Fresh deployment from documented instructions.
+- CI quality/security evidence.
+- GitOps sync and drift correction.
+- Rollback test.
+- External frontend/API/WebSocket tests.
+- MongoDB backup/restore test.
+- Security-group and Secret hygiene review.
+- Monitoring dashboards/alerts.
+- Terraform reproducibility.
+- Cleanup/cost-control procedure.
+- Architecture diagram and interview-ready explanation of design tradeoffs.
+
+---
+
+# 12. Interview-ready design explanations
+
+Claude should help the user understand and explain these choices rather than merely memorize them.
+
+## Why kubeadm on EC2 instead of EKS?
+- Lower managed-service cost and more hands-on control-plane/worker learning.
+- Tradeoff: user manages control plane, upgrades, CNI, runtime, availability, and operational recovery.
+
+## Why NodePort + Ingress rather than LoadBalancer?
+- Avoid automatic paid AWS Load Balancer provisioning.
+- F5 NGINX controller receives NodePort traffic on worker.
+- Ingress rules route host/path traffic to Services.
+- Tradeoff: public NodePort and worker public IP require security and DNS management.
+
+## Why Dynu?
+- Free DDNS hostname follows worker public IP changes.
+- systemd timer automates update.
+- Tradeoff: hostname update delay and dependency on worker being online/outbound connected; not a static IP.
+
+## Why F5 NGINX rather than community ingress-nginx?
+- The installed chart is F5's OCI chart `ghcr.io/nginx/charts/nginx-ingress`.
+- IngressClass controller string is `nginx.org/ingress-controller`.
+- Annotations are F5 NGINX annotations. Do not conflate the two controller projects.
+
+## Why native YAML for ChatApp but Helm for NGINX controller?
+- Native manifests keep application Deployments, Services, ConfigMaps, Secrets references, storage, and Ingress transparent and educational.
+- Helm is useful for installing and versioning a third-party controller with many interrelated resources.
+- This is a deliberate hybrid approach, not a contradiction.
+
+## Why MongoDB local PV?
+- Avoid extra paid storage service and learn PV/PVC/StorageClass.
+- Tradeoff: tied to worker node and disk; not HA; requires backup/restore.
+
+## Why one backend replica?
+- Socket.IO state is in process memory; multi-replica needs sticky sessions and/or shared adapter.
+- Avoid scaling until architecture supports it.
+
+## Why separate liveness and readiness?
+- Backend HTTP health can remain 200 while DB is disconnected.
+- Liveness checks process/server; readiness checks DB availability before routing traffic.
+
+## Why no arbitrary NGINX resource limits yet?
+- Measured usage and node capacity first.
+- Requests are configured; a one-time snapshot is insufficient to choose safe limits.
+- Limits can cause throttling or OOM kills if chosen poorly.
+
+---
+
+# 13. Exact operational commands already used / useful known checks
+
+Commands below are reference checks. Claude must still explain commands when first presenting them to the user and specify the host.
+
+## GitOps repository — Windows PowerShell
+
+```powershell
+cd "C:\Devops Main project\chatapp-gitops"
+git status
+git branch -vv
+git remote -v
+git pull --ff-only origin main
+```
+
+- `git status`: working tree and branch state.
+- `git branch -vv`: local branch tracking and commit.
+- `git remote -v`: configured remotes.
+- `git pull --ff-only`: update only if a fast-forward is possible; avoids an implicit merge commit.
+
+## Kubernetes control-plane
+
+Use kubeconfig explicitly if required:
+```bash
+kubectl --kubeconfig=/etc/kubernetes/admin.conf get nodes -o wide
+```
+
+Common verification:
+```bash
+kubectl get pods -n chatapp -o wide
+kubectl get svc -n chatapp
+kubectl get endpoints -n chatapp
+kubectl get ingressclass
+kubectl describe ingress chatapp-ingress -n chatapp
+kubectl get svc -n nginx-ingress
+kubectl logs deployment/nginx-ingress-controller -n nginx-ingress --since=10m
+kubectl get events -A --sort-by=.metadata.creationTimestamp
+```
+
+Note: `Endpoints` API is deprecated in Kubernetes v1.33+; use EndpointSlices for newer workflows where appropriate.
+
+## Worker
+
+Dynu:
+```bash
+systemctl status dynu-update.timer
+systemctl list-timers dynu-update.timer
+sudo journalctl -t dynu-ddns -n 20 --no-pager
+```
+
+Containerd metrics (use actual container ID from runtime):
+```bash
+sudo ctr -n k8s.io tasks metrics <container-id>
+```
+
+Node memory:
+```bash
+free -h
+uptime
+uptime -s
+who -b
+```
+
+Containerd service/log inspection:
+```bash
+sudo systemctl status containerd
+sudo journalctl -u containerd --since "2026-12-24 08:15:00" --until "2026-12-24 08:35:00" --no-pager
+```
+
+## Helm
+
+Recorded reproducible F5 NGINX controller upgrade/install:
+```bash
+helm upgrade --install nginx-ingress oci://ghcr.io/nginx/charts/nginx-ingress \
+  --version 2.9.2 \
+  --namespace nginx-ingress \
+  --create-namespace \
+  --values nginx-ingress/values.yaml
+```
+
+## External connectivity
+
+Public app URL:
+`http://mychatapp.mywire.org:30080`
+
+DNS:
+```bash
+dig +short mychatapp.mywire.org
+```
+
+HTTP check:
+```bash
+curl -I http://mychatapp.mywire.org:30080/
+```
+
+Never assume the recorded public IP is still current; resolve DNS and inspect EC2.
+
+---
+
+# 14. Important facts that must not be misrepresented
+
+1. **Ingress controller:** F5 NGINX, not community ingress-nginx.
+2. **Ingress class controller:** `nginx.org/ingress-controller`.
+3. **Helm:** used for the third-party F5 controller; application workloads use native YAML.
+4. **External URL:** HTTP `http://mychatapp.mywire.org:30080`; TLS is not configured.
+5. **NodePort:** HTTP 30080, HTTPS service port NodePort 30443 (not proof of active TLS).
+6. **WebSocket:** controller access logs explicitly showed HTTP 101 for `transport=websocket`; this is verified.
+7. **API:** access logs showed successful API requests 200/201.
+8. **Dynu:** updater installed and enabled; password is private and must never be requested.
+9. **MongoDB:** local PV on worker, 5Gi, Retain, not a backup/HA design.
+10. **Backend replicas:** one because Socket.IO is in memory.
+11. **Metrics Server:** not installed; `kubectl top` previously failed with Metrics API unavailable.
+12. **Controller resources:** requests 100m CPU / 128Mi memory; no limits selected.
+13. **Restart cause:** same boot timestamp on both nodes supports coordinated reboot correlation; initiator/root cause unknown.
+14. **Cloudinary:** not configured; profile image upload is deliberately skipped.
+15. **Sonar coverage:** 80% coverage is not achieved or enforced.
+16. **Current public IP:** dynamic; last known value is historical only.
+17. **Project status:** Phase 8 complete; later phases are pending.
+18. **Current repo state:** direct GitHub documentation commits were made after the user's last local clean status; local Windows checkout must pull.
+
+---
+
+# 15. Immediate next action
+
+The GitHub documentation commits were made after the user's last Windows status check. First ask the user to synchronize their Windows working copy:
+
+```powershell
+cd "C:\Devops Main project\chatapp-gitops"
+git pull --ff-only origin main
+git status
+```
+
+Then continue the user's already agreed next phase: **Argo CD and GitOps reconciliation**.
+
+Before installing Argo CD:
+1. Confirm the Windows GitOps repo is synchronized and clean.
+2. Pull latest GitOps repo on the control-plane.
+3. Inspect current node resource capacity and EC2 instance types.
+4. Check whether the user has already resized worker; prior context says a t3.large resize was considered but not confirmed.
+5. Discuss resource and AWS cost impact before any resize or monitoring-stack installation.
+6. Plan Argo CD installation and first sync carefully so it does not unexpectedly prune or replace working resources.
+7. Teach one step at a time, explain each command, and wait for outputs.
+
+---
+
+# 16. How Claude should use this document
+
+At the beginning of a new ChatApp DevOps session:
+- Read this file completely.
+- Read the current `PROJECT-STATUS.md` and `MANUAL-CHANGES.md`.
+- Check the latest repository branch/commit and relevant manifests.
+- Ask the user only for genuinely missing information that cannot be retrieved from GitHub or live cluster checks.
+- Do not restart the project from Phase 1 or ask the user to repeat the infrastructure/app context.
+- Resume from the next agreed step and maintain the user's hands-on learning style.
+- When new work is completed, update this handoff and the concise status/manual documentation with verified facts and commit the changes only after inspecting current content.
+- Add a dated entry for important new problems, diagnostics, decisions, and fixes. Keep secrets out.
