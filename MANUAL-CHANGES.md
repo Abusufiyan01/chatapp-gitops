@@ -242,4 +242,35 @@ helm upgrade --install nginx-ingress oci://ghcr.io/nginx/charts/nginx-ingress \
 
 The chart reference and version are pinned. The values configure one controller replica, the `chatapp-nginx` IngressClass, namespace-scoped watching of `chatapp`, and NodePort HTTP/HTTPS exposure (30080/30443).
 
-**Resource sizing follow-up:** explicit `controller.resources.requests` and `controller.resources.limits` will be selected after inspecting live node allocatable memory, Pod requests, and controller usage. Do not guess limits on this small cluster; record the measured/selected values in `nginx-ingress/values.yaml` after the live capacity check.
+**Resource sizing decision (2026-12-24):** retain the chart's existing controller requests of `100m` CPU and `128Mi` memory. The observed controller memory usage was approximately `96.7Mi`; worker allocatable memory was approximately `3.62Gi`, with about `2.7Gi` available at the time of inspection. The worker had no MemoryPressure, DiskPressure, or PIDPressure and was Ready. Keep limits unset for now rather than imposing arbitrary limits from a single snapshot; reassess using sustained usage and workload growth.
+
+
+## 15. Ingress and WebSocket verification evidence
+
+Live verification was performed on 2026-12-24 from the control-plane node.
+
+Commands and expected observations:
+
+```bash
+kubectl get ingressclass
+kubectl describe ingress chatapp-ingress -n chatapp
+kubectl get svc -n nginx-ingress
+kubectl logs deployment/nginx-ingress-controller -n nginx-ingress --since=10m
+```
+
+Observed:
+- IngressClass `chatapp-nginx` uses controller `nginx.org/ingress-controller`.
+- Ingress `chatapp-ingress` has host `mychatapp.mywire.org`.
+- `/` routes to `chatapp-frontend:80`; `/api` and `/socket.io` route to `chatapp-backend:5001`.
+- The controller Service is NodePort with HTTP `80:30080/TCP` and HTTPS `443:30443/TCP`.
+- Controller access logs recorded API responses with HTTP 200 and 201.
+- Controller access logs recorded Socket.IO requests using `transport=websocket` with HTTP **101 Switching Protocols**. This confirms that the WebSocket upgrade traversed the Ingress controller successfully.
+- The user confirmed that the externally accessed application and real-time chat worked in the browser.
+
+An earlier `Rejected` event stating that `spec.rules[0].host` was required was historical. The current Ingress has the hostname and later controller events reported `AddedOrUpdated`.
+
+## 16. Node restart investigation note
+
+On 2026-12-24, both Kubernetes EC2 nodes reported boot time `08:23:52 UTC`; the worker's containerd service started at approximately `08:23:58 UTC`. Several Kubernetes system Pods and application Pods had restart counts associated with this period. The NGINX controller's previous container termination timestamp was also close to the worker containerd start.
+
+This strongly suggests the observed restart wave was associated with a coordinated EC2 node reboot. The historical `SandboxChanged` event was no longer present in the current Kubernetes event list, and the available evidence does not identify what initiated the reboot. Treat the reboot correlation as an evidence-based inference, not a confirmed root cause. If attribution is required, inspect EC2 instance state history, EC2 system logs, and CloudTrail events for the relevant time window.
