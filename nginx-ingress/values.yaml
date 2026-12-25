@@ -6,7 +6,7 @@ controller:
     create: true
     setAsDefaultIngress: false
 
-  watchNamespace: "chatapp"
+  watchNamespace: "chatapp,argocd"
 
   service:
     create: true
