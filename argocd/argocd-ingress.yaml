@@ -5,6 +5,7 @@ metadata:
   namespace: argocd
   annotations:
     nginx.org/ssl-services: "argocd-server"
+    nginx.org/mergeable-ingress-type: "minion"
 spec:
   ingressClassName: chatapp-nginx
   rules:

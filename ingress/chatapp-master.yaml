@@ -1,0 +1,11 @@
+kind: Ingress
+apiVersion: networking.k8s.io/v1
+metadata:
+  name: chatapp-master
+  namespace: chatapp
+  annotations:
+    nginx.org/mergeable-ingress-type: "master"
+spec:
+  ingressClassName: chatapp-nginx
+  rules:
+    - host: mychatapp.mywire.org
