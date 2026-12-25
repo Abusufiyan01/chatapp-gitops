@@ -274,3 +274,46 @@ An earlier `Rejected` event stating that `spec.rules[0].host` was required was h
 On 2026-12-24, both Kubernetes EC2 nodes reported boot time `08:23:52 UTC`; the worker's containerd service started at approximately `08:23:58 UTC`. Several Kubernetes system Pods and application Pods had restart counts associated with this period. The NGINX controller's previous container termination timestamp was also close to the worker containerd start.
 
 This strongly suggests the observed restart wave was associated with a coordinated EC2 node reboot. The historical `SandboxChanged` event was no longer present in the current Kubernetes event list, and the available evidence does not identify what initiated the reboot. Treat the reboot correlation as an evidence-based inference, not a confirmed root cause. If attribution is required, inspect EC2 instance state history, EC2 system logs, and CloudTrail events for the relevant time window.
+
+
+## 17. Argo CD access decision and private administration path
+
+**Decision recorded: 2026-12-25 — Argo CD UI should be private, not publicly exposed.**
+
+Argo CD has powerful cluster deployment permissions. Exposing its login page through the same public NodePort as the demo application is unnecessary risk, particularly because the current external route uses plain HTTP.
+
+### Current state (verified)
+- Argo CD v3.6.7 is installed in namespace `argocd`.
+- Argo CD is currently reachable at `http://mychatapp.mywire.org:30080/argocd/`.
+- The route is provided by `argocd/argocd-ingress.yaml` as an F5 NGINX Mergeable Ingress minion.
+- F5 NGINX controller watches `chatapp,argocd`.
+- The controller's public HTTP NodePort is TCP `30080`; project records state the AWS security group permits this port broadly for the public ChatApp demo.
+- The Argo CD upstream connection from F5 NGINX to Service port 443 uses HTTPS, but this does **not** encrypt the browser-to-Ingress connection. The public URL is HTTP.
+- Therefore, the Argo CD public route is considered temporary and must be removed before normal administration. Do not claim it has already been removed until the manifest is deleted/applied and external access is tested.
+
+### Chosen access model
+Use an SSH tunnel to the Kubernetes control-plane and a local-only Kubernetes port-forward. Do not expose an Argo CD NodePort or public Ingress route.
+
+Intended flow:
+1. On the control-plane EC2, run `kubectl port-forward -n argocd --address 127.0.0.1 svc/argocd-server 8080:443` in a dedicated SSH session. This binds the forwarded listener only to the control-plane loopback interface.
+2. From the Windows laptop, open an SSH local forward to the control-plane, mapping a local browser port (for example 8080) to `127.0.0.1:8080` on the control-plane. Use the actual SSH username, public IP/DNS, and key path already used for the control-plane; do not put private key material in Git or chat.
+3. Browse to `https://127.0.0.1:8080` (accept/inspect the Argo CD server certificate as appropriate for the lab). The exact SSH command will be provided and verified when carrying out this step.
+4. Keep the port-forward and SSH tunnel sessions running while using the UI.
+
+This approach keeps the Argo CD UI off the public NodePort. The public ChatApp route on TCP 30080 remains unchanged. SSH itself must be restricted to trusted sources where practical.
+
+### Required implementation checklist (not yet completed as of this documentation update)
+- [ ] Delete `argocd/argocd-ingress.yaml` from the GitOps repository and apply the deletion on the cluster (or delete the live Ingress after recording the Git change).
+- [ ] Verify `kubectl get ingress -n argocd` no longer lists `argocd-ingress`.
+- [ ] Verify the public `/argocd/` route no longer returns the Argo CD page. Do not infer this solely from deleting the file; test it.
+- [ ] Consider narrowing F5 controller `watchNamespace` from `chatapp,argocd` to `chatapp` after the Argo CD Ingress is removed. This is a cleanup, not a prerequisite for the private tunnel.
+- [ ] Configure and test the control-plane loopback port-forward plus Windows SSH tunnel.
+- [ ] Retrieve the initial admin password locally from Kubernetes Secret without printing or sharing it in chat; log in through the private tunnel and change the password immediately.
+- [ ] Keep the new admin password out of Git, terminal transcripts, screenshots, and chat.
+
+### Security-group clarification
+The current AWS security-group documentation records public TCP 30080 for the application demo and temporary public SSH TCP 22. The Argo CD route shares TCP 30080; removing only the Argo CD Ingress does not require closing TCP 30080 because ChatApp still uses it. Restrict SSH TCP 22 to a trusted source IP or controlled access path when practical. If the user later chooses a restricted-public Argo CD demo, restrict the NodePort source CIDR first and use TLS; private access remains the selected design.
+
+### Jenkins and SonarQube comparison — evidence limitation
+Claude's note says Jenkins and SonarQube were given private SSH-tunnel access. The current GitOps documentation and verified project context do not establish the exact access configuration for those services. Do not copy that statement into infrastructure records as a verified fact until their current access method is inspected. The Argo CD decision above stands independently: use private SSH-tunnel access.
+
