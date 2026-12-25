@@ -1492,7 +1492,7 @@ These are verified from curl HEAD responses on the control-plane. The Argo CD pa
 - On the Kubernetes control-plane, run a port-forward bound only to loopback:
   `kubectl port-forward -n argocd --address 127.0.0.1 svc/argocd-server 8080:443`
 - From Windows, establish an SSH local tunnel to the control-plane, forwarding a local port to the control-plane's `127.0.0.1:8080`.
-- Browse locally through the tunnel using HTTPS. Confirm the actual SSH username, host/IP, key path, local port availability, and certificate behavior at implementation time; never request or record private-key contents.
+- Browse locally through the tunnel using HTTPS at `https://127.0.0.1:8080/argocd/` while the current `/argocd` basehref/rootpath settings remain in place. If those settings are later reset to the default root path, use `/` instead. Confirm the actual SSH username, host/IP, key path, local port availability, and certificate behavior at implementation time; never request or record private-key contents.
 - Keep the ChatApp public HTTP route on NodePort 30080. Removing Argo CD Ingress does not require closing 30080 because ChatApp still uses it.
 - The Argo CD Ingress resource `argocd/argocd-ingress.yaml` and live `argocd/argocd-ingress` were still present at the time this decision was documented. Remove the manifest from Git, apply the deletion, and verify both the Kubernetes resource and public URL before claiming Argo CD is private.
 - After route removal, consider changing F5 `controller.watchNamespace` from `chatapp,argocd` back to `chatapp`. This is cleanup, not necessary for port-forward access.
