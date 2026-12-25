@@ -297,7 +297,7 @@ Use an SSH tunnel to the Kubernetes control-plane and a local-only Kubernetes po
 Intended flow:
 1. On the control-plane EC2, run `kubectl port-forward -n argocd --address 127.0.0.1 svc/argocd-server 8080:443` in a dedicated SSH session. This binds the forwarded listener only to the control-plane loopback interface.
 2. From the Windows laptop, open an SSH local forward to the control-plane, mapping a local browser port (for example 8080) to `127.0.0.1:8080` on the control-plane. Use the actual SSH username, public IP/DNS, and key path already used for the control-plane; do not put private key material in Git or chat.
-3. Browse to `https://127.0.0.1:8080` (accept/inspect the Argo CD server certificate as appropriate for the lab). The exact SSH command will be provided and verified when carrying out this step.
+3. Browse to `https://127.0.0.1:8080/argocd/` (the current Argo CD `server.basehref` and `server.rootpath` are still `/argocd`). (accept/inspect the Argo CD server certificate as appropriate for the lab). The exact SSH command will be provided and verified when carrying out this step.
 4. Keep the port-forward and SSH tunnel sessions running while using the UI.
 
 This approach keeps the Argo CD UI off the public NodePort. The public ChatApp route on TCP 30080 remains unchanged. SSH itself must be restricted to trusted sources where practical.
