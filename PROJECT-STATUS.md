@@ -1,6 +1,6 @@
 # ChatApp DevOps Project Status and Engineering Audit
 
-**Last updated:** 2026-12-24  
+**Last updated:** 2026-12-25  
 **Purpose:** Record the project roadmap, implemented work, verified outcomes, troubleshooting history, deliberate scope exclusions, and remaining work.
 
 This status reflects repository and live-cluster evidence available through 2026-12-24. “Complete” means implemented and verified for this learning environment; it does not imply production-grade resilience or high availability.
@@ -27,9 +27,9 @@ The design prioritizes zero/additional-low-cost infrastructure. It avoids EKS, a
 | 6 | MongoDB Kubernetes deployment and persistent storage | Deployed and verified; backup/restore remains outstanding |
 | 7 | Backend and frontend Kubernetes deployment | Deployed; application API and user workflows tested |
 | 8 | F5 NGINX Ingress, Dynu DNS/DDNS, and external application access | Complete and verified on 2026-12-24 |
-| 9 | Argo CD installation and GitOps reconciliation | Pending |
-| 10 | Jenkins-to-GitOps image promotion and automated deployment flow | Pending; implement after Argo CD |
-| 11 | Prometheus and Grafana monitoring | Pending |
+| 9 | Argo CD installation and private access setup | Installed; private access decision made; GitOps Application not yet created |
+| 10 | Jenkins-to-GitOps image promotion and automated deployment flow | Pending; implement after initial Argo CD reconciliation |
+| 11 | Prometheus and Grafana monitoring | Pending (Metrics Server is installed; it is not a replacement) |
 | 12 | Kubernetes feature demonstrations and operational exercises | Pending |
 | 13 | Security/reliability hardening | Pending |
 | 14 | Terraform infrastructure as code | Pending |
@@ -165,3 +165,39 @@ The project should only be called complete after:
 - Documentation includes setup, deployment, troubleshooting, limitations, and cleanup/cost-control steps.
 
 **Current summary:** CI foundation, Kubernetes application deployment, and externally accessible F5 NGINX Ingress are working and have verification evidence. Argo CD, CI-to-GitOps automation, observability, Kubernetes feature demonstrations, hardening, and Terraform remain.
+
+
+## 9. Progress update — 2026-12-25: Argo CD installed; public exposure marked for removal
+
+### Argo CD installation and routing milestone
+- Argo CD v3.6.7 is installed in namespace `argocd`; the core application-controller, Redis, repo-server, and server components were observed Ready.
+- Metrics Server v0.9.2 is installed and `kubectl top nodes` works. A lab-only `--kubelet-insecure-tls` workaround is configured because Kubelet serving certificates lack node-IP SANs; this is not a production TLS posture.
+- Argo CD was temporarily exposed through the F5 NGINX Ingress at `http://mychatapp.mywire.org:30080/argocd/`.
+- On 2026-12-25 the user verified:
+  - ChatApp root `/`: HTTP 200.
+  - Argo CD `/argocd/`: HTTP 200.
+  - Argo CD `/argocd`: HTTP 307 redirect to `/argocd/`.
+- This proves the temporary public route worked; it does not make it a recommended security design.
+
+### Security decision
+- **Chosen design: private Argo CD administration through a control-plane loopback port-forward and an SSH local tunnel from Windows.**
+- Reason: Argo CD has powerful cluster deployment permissions, while the current public NodePort 30080 is broadly reachable and external HTTP does not protect browser-to-Ingress credentials.
+- The F5 upstream connection to Argo CD Service port 443 is HTTPS, but that does not encrypt the external browser-to-Ingress HTTP connection.
+- The ChatApp public demo remains on TCP 30080. Removing Argo CD's Ingress does not mean closing that NodePort.
+- The public Argo CD Ingress manifest `argocd/argocd-ingress.yaml` is still present at the time this decision was documented. Its deletion and live verification are pending; do not state that public access has already been disabled.
+- See `MANUAL-CHANGES.md` section 17 for the chosen access architecture and implementation checklist.
+
+### Claude handoff accuracy notes
+- The claim that Jenkins and SonarQube were already configured for private SSH-tunnel access is not independently established by the current GitOps documentation/context. Inspect their actual access setup before recording this as a verified project fact.
+- The Argo CD Application manifest does not yet exist. `argocd/application.yaml` was not found in the GitHub repository at this update.
+- Do not create an Application that recursively syncs the repository root. That would encounter non-manifest material such as `nginx-ingress/values.yaml` and Argo CD's own configuration/Ingress files.
+- Initial Application design should explicitly select only the intended workload manifest directories/files. Keep manually provisioned credentials out of Git. Begin with manual sync, `prune: false`, and no self-heal; inspect the diff before syncing.
+- Keep the MongoDB local-storage infrastructure resources (static PV and StorageClass) outside the first Argo CD sync. They are cluster-scoped and the PV uses `Retain`; review PVC ownership separately before deciding whether Argo CD should manage it.
+- Do not enable automated prune or self-heal until resource ownership, storage lifecycle, and Secret handling are verified.
+
+### Current roadmap state
+1. Argo CD installed and temporary path routing verified.
+2. Private Argo CD access implementation is the immediate security task.
+3. Create a narrowly scoped Argo CD Application with safe manual sync settings and inspect the diff.
+4. Then implement Jenkins-to-GitOps image promotion and Argo CD reconciliation.
+5. Monitoring, Kubernetes feature demonstrations, hardening, Terraform, and final audit follow the agreed roadmap.
