@@ -1343,3 +1343,134 @@ At the beginning of a new ChatApp DevOps session:
 - Next, verify Metrics Server rollout/pod health and capture fresh `kubectl top nodes`, then inspect actual Argo CD Service exposure and decide a safe dashboard access method through the existing F5 NGINX Ingress Controller. Do not expose the Argo CD dashboard publicly without authentication/TLS/security consideration.
 - Continue with the planned single Argo CD Application for the GitOps repo. Preserve manually created Kubernetes Secrets; do not let Argo CD prune them. Root-path directory exclusions must keep `nginx-ingress/` (Helm values) and future `argocd/` configuration out of the application's recursive manifest scan.
 - No EC2 resize decision has been made. Reassess resource headroom before adding monitoring components.
+
+
+## Progress update — 2026-12-25: F5 NGINX Ingress integration for Argo CD and verified public routing
+
+> This entry supersedes older statements above that Argo CD was not yet installed, that the Ingress work was pending, or that Argo CD exposure had not been decided. The historical notes are retained to preserve the project journey.
+
+### Goal and design decision
+- The user wanted Argo CD accessible similarly to Jenkins and SonarQube, without provisioning an AWS Load Balancer or paying for Route 53.
+- Chosen design: serve ChatApp and Argo CD on the same hostname and existing F5 NGINX NodePort, using path-based routing:
+  - ChatApp: `http://mychatapp.mywire.org:30080/`
+  - Argo CD: `http://mychatapp.mywire.org:30080/argocd/`
+- This reuses the existing public HTTP NodePort 30080 and avoids another public endpoint.
+- Important: external browser-to-Ingress traffic is still HTTP and is NOT production-secure. The fact that Argo CD's upstream Service is accessed over HTTPS does not encrypt the external client connection. TLS, redirect, and access restrictions remain hardening work.
+
+### F5 NGINX controller scope and version
+- Controller is F5 NGINX Ingress Controller, not community ingress-nginx.
+- Helm release: `nginx-ingress`; namespace: `nginx-ingress`.
+- OCI chart: `oci://ghcr.io/nginx/charts/nginx-ingress`; chart version `2.9.2`; controller/app version observed `5.8.2`.
+- Helm values file: `nginx-ingress/values.yaml`.
+- The controller was originally scoped to the `chatapp` namespace. The values were changed to:
+  `controller.watchNamespace: "chatapp,argocd"`
+- The user committed and pushed the values change; control-plane pulled it and ran:
+  ```bash
+  helm upgrade nginx-ingress oci://ghcr.io/nginx/charts/nginx-ingress \
+    --version 2.9.2 \
+    --namespace nginx-ingress \
+    --values ~/chatapp-gitops/nginx-ingress/values.yaml
+  ```
+- Helm upgrade succeeded (revision 2). Deployment args verified:
+  - `-ingress-class=chatapp-nginx`
+  - `-watch-namespace=chatapp,argocd`
+- Controller Pod was observed Ready (1/1) after the upgrade.
+- F5-specific annotations use the `nginx.org/` prefix. Do not substitute community ingress-nginx annotations.
+
+### Argo CD server base path
+- Argo CD v3.6.7 was installed in namespace `argocd` using the official install manifest (see preceding progress entry).
+- The `argocd-server` Service is ClusterIP; its Service ports 80 and 443 both target container port 8080. Argo CD server TLS is enabled by default; the Ingress uses the Service's HTTPS port 443 for upstream communication.
+- Created and applied `argocd/argocd-cmd-params-cm.yaml` with ConfigMap:
+  - name: `argocd-cmd-params-cm`
+  - namespace: `argocd`
+  - `server.basehref: "/argocd"`
+  - `server.rootpath: "/argocd"`
+  - standard Argo CD labels `app.kubernetes.io/name` and `app.kubernetes.io/part-of`.
+- After applying the ConfigMap, explicitly restarted the server:
+  `kubectl rollout restart deployment argocd-server -n argocd`
+- Verified the new server Pod became Ready and its environment contained:
+  - `ARGOCD_SERVER_BASEHREF=/argocd`
+  - `ARGOCD_SERVER_ROOTPATH=/argocd`
+- No path rewrite is intended: Argo CD itself is configured to serve under `/argocd`.
+
+### F5 NGINX Mergeable Ingress architecture
+- F5 NGINX requires a single master Ingress to own a hostname, with minion Ingress resources supplying paths. A second ordinary Ingress using the same hostname was rejected with `All hosts are taken by other resources`.
+- Implemented the F5 Mergeable Ingress pattern across namespaces:
+  1. Master: `ingress/chatapp-master.yaml`, resource `chatapp/chatapp-master`, annotation `nginx.org/mergeable-ingress-type: "master"`, host `mychatapp.mywire.org`, class `chatapp-nginx`.
+  2. ChatApp minion: `ingress/chatapp-ingress.yaml`, resource `chatapp/chatapp-ingress`, annotation `nginx.org/mergeable-ingress-type: "minion"`.
+  3. Argo CD minion: `argocd/argocd-ingress.yaml`, resource `argocd/argocd-ingress`, annotation `nginx.org/mergeable-ingress-type: "minion"`.
+- Master and both minions use host `mychatapp.mywire.org` and IngressClass `chatapp-nginx`.
+- The master has the hostname and no application paths. Minions contain the path routing. Cross-namespace master/minion composition is supported by the installed F5 controller configuration and its watched namespaces.
+- ChatApp minion retains these routes:
+  - `/api` -> Service `chatapp-backend`, port 5001.
+  - `/socket.io` -> Service `chatapp-backend`, port 5001.
+  - `/` -> Service `chatapp-frontend`, port 80.
+- ChatApp minion retains F5 annotations:
+  - `nginx.org/proxy-read-timeout: "3600s"`
+  - `nginx.org/proxy-send-timeout: "3600s"`
+  - `nginx.org/websocket-services: "chatapp-backend"`
+- Argo CD minion routes:
+  - `/argocd` (Prefix) -> Service `argocd-server`, port 443.
+  - annotation `nginx.org/ssl-services: "argocd-server"` to use HTTPS to the Argo CD upstream.
+- Earlier warning events included `NoIngressMasterFound` while the master had not yet been accepted and `All hosts are taken by other resources` from the initial non-mergeable attempts. Later controller logs/events showed `AddedOrUpdated` for the master and both minions. Treat earlier warning events as historical; inspect current events/logs if routing regresses.
+- The user committed and pushed the three Ingress manifests and pulled/applied them on the control-plane.
+
+### Verified public routing — user supplied actual command output
+On 2026-12-25, from Kubernetes control-plane EC2, the user ran:
+
+```bash
+curl -I http://mychatapp.mywire.org:30080/
+```
+Result: `HTTP/1.1 200 OK`, Server `nginx/1.31.11`, `Content-Type: text/html`. This confirms the ChatApp frontend root path is served through the public Ingress route.
+
+```bash
+curl -I http://mychatapp.mywire.org:30080/argocd/
+```
+Result: `HTTP/1.1 200 OK`, `Content-Type: text/html; charset=utf-8`, with Argo CD response headers including `X-Frame-Options: sameorigin`, `X-Robots-Tag: noindex, nofollow`, and `Content-Security-Policy: frame-ancestors 'self'`. This confirms the Argo CD subpath responds successfully through the same hostname and NodePort.
+
+```bash
+curl -I http://mychatapp.mywire.org:30080/argocd
+```
+Result: `HTTP/1.1 307 Temporary Redirect`, `Location: /argocd/`. This is expected canonicalization to the trailing-slash base path, not a failure.
+
+**Verified URLs:**
+- ChatApp: `http://mychatapp.mywire.org:30080/`
+- Argo CD: `http://mychatapp.mywire.org:30080/argocd/`
+
+These are verified from curl HEAD responses on the control-plane. The Argo CD page response is confirmed; do not overstate that an authenticated browser login/session has been independently tested unless the user confirms it.
+
+### Important security and operational caveats
+- Public traffic is currently plain HTTP on TCP NodePort 30080. Do not use real/sensitive credentials over this endpoint until TLS is configured.
+- NodePort 30443 existing in the controller Service does not itself mean a valid external TLS certificate or HTTPS Ingress listener is configured.
+- Argo CD upstream uses Service port 443 with F5 `nginx.org/ssl-services`; this is upstream encryption only.
+- Argo CD initial admin Secret exists from installation. Never ask the user to paste its password. Retrieve it locally only when needed and advise changing it after initial login.
+- Restrict dashboard exposure and admin access as part of hardening. Do not assume the dashboard should remain open to the whole Internet.
+- Do not create an AWS Load Balancer, Route 53 record, or paid DNS/certificate service without discussing cost and alternatives first.
+
+### Current confirmed Argo CD components and resource-saving settings
+- Namespace: `argocd`.
+- Argo CD version: `v3.6.7`.
+- Retained active components: application-controller StatefulSet 1/1, Redis Deployment 1/1, repo-server Deployment 1/1, server Deployment 1/1.
+- Optional Deployments `argocd-dex-server`, `argocd-notifications-controller`, and `argocd-applicationset-controller` are scaled to zero (not uninstalled).
+- Current server Pod after base-path restart was observed Ready 1/1.
+- Metrics Server v0.9.2 is installed and working (see preceding progress entry); the old general statement in the historical section that Metrics Server was absent is superseded.
+- Control-plane memory usage previously measured 62% at a point in time. Continue checking live node/pod metrics before adding resource-heavy services.
+
+### Next project steps — current state
+1. Synchronize the user's Windows GitOps checkout after the latest GitHub commit(s):
+   ```powershell
+   cd "C:\\Devops Main project\\chatapp-gitops"
+   git pull --ff-only origin main
+   git status
+   ```
+   Also pull on control-plane before the next manifest deployment if its checkout is behind.
+2. Confirm the latest repository files and cluster resources. Do not assume local copies or cluster state have synchronized just because GitHub was updated.
+3. Continue the agreed Argo CD GitOps phase:
+   - Connect Argo CD to `Abusufiyan01/chatapp-gitops`.
+   - Define the correct Application source path(s) and destination namespace/cluster.
+   - Avoid recursively applying third-party Helm values directories as Kubernetes manifests.
+   - Keep manually created Secrets out of Git and ensure Argo CD does not prune them.
+   - Begin with safe/manual sync and inspect diff/resource ownership before enabling automated sync, prune, or self-heal.
+   - Demonstrate a harmless Git change, Argo CD detects it, and the cluster converges.
+4. Later configure external TLS, HTTP-to-HTTPS redirect, and access restrictions before calling public dashboard access production-ready.
+5. Continue one step at a time; explain each command the first time and wait for the user's output.
