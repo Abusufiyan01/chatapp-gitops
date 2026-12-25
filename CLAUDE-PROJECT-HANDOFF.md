@@ -1299,3 +1299,47 @@ At the beginning of a new ChatApp DevOps session:
 - Resume from the next agreed step and maintain the user's hands-on learning style.
 - When new work is completed, update this handoff and the concise status/manual documentation with verified facts and commit the changes only after inspecting current content.
 - Add a dated entry for important new problems, diagnostics, decisions, and fixes. Keep secrets out.
+
+
+## Progress update — 2026-12-25: Argo CD installation and Metrics Server
+
+### Argo CD installed and trimmed
+- Installed the official Argo CD v3.6.7 standard manifest into namespace `argocd` from the control-plane using:
+  `kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml`
+- All standard components initially became Ready. The four retained components are:
+  - `argocd-application-controller` StatefulSet: 1/1
+  - `argocd-redis` Deployment: 1/1
+  - `argocd-repo-server` Deployment: 1/1
+  - `argocd-server` Deployment: 1/1
+- Scaled these optional deployments to zero (Deployments and Services remain present):
+  - `argocd-dex-server`
+  - `argocd-notifications-controller`
+  - `argocd-applicationset-controller`
+- This is a reversible resource-saving choice for the initial single-Application setup. Scale back up if SSO, notifications, or ApplicationSet functionality is needed. Do not imply those components were uninstalled.
+
+### Metrics Server installed and verified
+- Installed Metrics Server v0.9.2 from the official release manifest into `kube-system`:
+  `kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.2/components.yaml`
+- Initial pod ran but was not Ready. Logs showed Kubelet serving certificate verification errors on both nodes: certificates lacked IP SANs for node InternalIPs `172.31.34.18` (worker) and `172.31.41.228` (control-plane).
+- For this non-production lab cluster, appended `--kubelet-insecure-tls` to the Metrics Server Deployment container args using:
+  `kubectl patch deployment metrics-server -n kube-system --type='json' -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'`
+- This disables Kubelet serving-certificate identity verification for Metrics Server's Kubelet connections. HTTPS remains in use, but the Kubelet identity is not verified. It is a lab workaround, not a production-grade TLS configuration. Production remediation is to issue properly signed Kubelet serving certificates with correct SANs and configure trust.
+- Metrics API now works. Verified:
+  `kubectl top nodes` returned:
+  - control-plane: 150m CPU (7%), 2330Mi memory (62%)
+  - worker: 186m CPU (9%), 1216Mi memory (32%)
+- `kubectl top pods -A` succeeded. Notable measured usage at that instant:
+  - kube-apiserver: 781Mi
+  - MongoDB: 130Mi
+  - Calico node pods: 114Mi and 117Mi
+  - backend: 56Mi
+  - Argo CD controller: 25Mi, repo-server: 19Mi, server: 23Mi, Redis: 5Mi
+  - Metrics Server: 13Mi
+- These are point-in-time measurements, not resource guarantees. Control-plane memory at 62% is a meaningful constraint; monitor before adding Prometheus/Grafana or increasing workload.
+- Note the control-plane pod usage is substantial (especially kube-apiserver). Avoid assuming worker memory figures describe the control-plane.
+
+### Current next steps / cautions
+- Metrics Server is a resource-metrics API add-on, not a full monitoring stack. Prometheus/Grafana remain separate future work.
+- Next, verify Metrics Server rollout/pod health and capture fresh `kubectl top nodes`, then inspect actual Argo CD Service exposure and decide a safe dashboard access method through the existing F5 NGINX Ingress Controller. Do not expose the Argo CD dashboard publicly without authentication/TLS/security consideration.
+- Continue with the planned single Argo CD Application for the GitOps repo. Preserve manually created Kubernetes Secrets; do not let Argo CD prune them. Root-path directory exclusions must keep `nginx-ingress/` (Helm values) and future `argocd/` configuration out of the application's recursive manifest scan.
+- No EC2 resize decision has been made. Reassess resource headroom before adding monitoring components.
