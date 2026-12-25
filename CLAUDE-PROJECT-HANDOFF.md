@@ -1474,3 +1474,53 @@ These are verified from curl HEAD responses on the control-plane. The Argo CD pa
    - Demonstrate a harmless Git change, Argo CD detects it, and the cluster converges.
 4. Later configure external TLS, HTTP-to-HTTPS redirect, and access restrictions before calling public dashboard access production-ready.
 5. Continue one step at a time; explain each command the first time and wait for the user's output.
+
+
+## Progress update — 2026-12-25: Security review of Argo CD exposure and Application design decisions
+
+> This section supersedes the earlier 2026-12-25 entry's temporary public-access design as the intended long-term design. The public route was successfully tested, but the user has now selected private-only Argo CD administration. The route-removal steps below are pending and must not be described as complete until verified.
+
+### Review of Claude's recommendations — confirmed and corrected details
+
+**Correct: public Argo CD over HTTP is an unacceptable default for this lab.**
+- The public Argo CD route currently uses `http://mychatapp.mywire.org:30080/argocd/`.
+- The AWS security-group documentation records TCP 30080 as broadly open for the public ChatApp demo. Thus the Argo CD path shares a public listener.
+- Browser-to-Ingress traffic is plain HTTP. The F5 annotation `nginx.org/ssl-services: "argocd-server"` only configures HTTPS from NGINX to the Argo CD Service; it does not encrypt the browser-to-Ingress leg.
+- Argo CD has powerful deployment permissions. The chosen design is private UI access, not restricted-public access.
+
+**Chosen private access pattern:**
+- On the Kubernetes control-plane, run a port-forward bound only to loopback:
+  `kubectl port-forward -n argocd --address 127.0.0.1 svc/argocd-server 8080:443`
+- From Windows, establish an SSH local tunnel to the control-plane, forwarding a local port to the control-plane's `127.0.0.1:8080`.
+- Browse locally through the tunnel using HTTPS. Confirm the actual SSH username, host/IP, key path, local port availability, and certificate behavior at implementation time; never request or record private-key contents.
+- Keep the ChatApp public HTTP route on NodePort 30080. Removing Argo CD Ingress does not require closing 30080 because ChatApp still uses it.
+- The Argo CD Ingress resource `argocd/argocd-ingress.yaml` and live `argocd/argocd-ingress` were still present at the time this decision was documented. Remove the manifest from Git, apply the deletion, and verify both the Kubernetes resource and public URL before claiming Argo CD is private.
+- After route removal, consider changing F5 `controller.watchNamespace` from `chatapp,argocd` back to `chatapp`. This is cleanup, not necessary for port-forward access.
+- SSH TCP 22 is documented as temporarily open to `0.0.0.0/0`; restrict it to trusted source IPs or a controlled access path when practical.
+
+**Correct: log in once and rotate the initial admin password.**
+- Retrieve the initial password locally from Secret `argocd-initial-admin-secret` in namespace `argocd`; do not paste it into chat, Git, screenshots, or documentation.
+- Use the private tunnel for the first login, then change the admin password immediately.
+- Never ask the user to reveal the password.
+
+**Correct: Application source selection must be narrow.**
+- Do not point a recursive Argo CD directory Application at the GitOps repository root. The root contains non-workload material including `nginx-ingress/values.yaml`, Argo CD's own configuration, and the Argo CD Ingress manifest. A root scan risks trying to apply non-manifest content or having Argo CD manage its own access configuration.
+- The file `argocd/application.yaml` did not exist in the GitHub repository when checked on 2026-12-25.
+- The first Application should include only deliberately selected ChatApp workload manifest paths/files. Validate the exact include/exclude patterns against the current tree before writing the Application.
+- Keep Secrets manually created in the cluster and their values out of Git. With `prune: false`, Argo CD should not delete resources simply because they are absent from Git; still inspect resource tracking and ensure the Application does not claim ownership of the existing Secrets.
+- Keep the static MongoDB PV and StorageClass outside the first Application: they are cluster-scoped infrastructure, and the PV has `Retain` semantics and node-local data dependency. Decide separately whether the namespaced PVC should remain manually managed or be included; do not assume it is safe to prune.
+- The destination namespace field is a default for namespaced manifests that omit `metadata.namespace`; it does not override explicit namespaces in the existing manifests. Cluster-scoped resources have no destination namespace and require project permission if included.
+- Start with manual sync, no prune, and no self-heal. Inspect the complete diff before the first sync. Do not turn on automated sync until resource ownership, storage, and Secret behavior are understood.
+
+### Jenkins/SonarQube private-access claim — correction
+- Claude's message states that Jenkins and SonarQube were given private access through SSH tunnels. That specific fact is not confirmed by the current GitOps documentation and the retrieved project context. Do not record it as established until their actual access configuration is checked.
+- This does not weaken the Argo CD decision: its own risk assessment independently supports private-only access.
+
+### Immediate execution order
+1. Pull the latest GitOps main branch on Windows and control-plane; inspect working-tree status before changes.
+2. Delete `argocd/argocd-ingress.yaml` from Git and apply the deletion on the control-plane; verify the live Ingress is gone and the public `/argocd/` route no longer serves Argo CD.
+3. Set up and test control-plane loopback port-forward plus Windows SSH local tunnel.
+4. Retrieve the initial admin password locally, log in privately, and rotate it.
+5. Write `argocd/application.yaml` with narrow source selection, correct destination, manual sync, `prune: false`, and no self-heal.
+6. Apply the Application and inspect its diff/OutOfSync causes before any sync. Explain API defaults and server-populated fields only when supported by the actual diff.
+7. Keep documentation current after each verified step; never mark pending tasks complete prematurely.
