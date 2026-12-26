@@ -197,10 +197,15 @@ The backend liveness probe checks the HTTP health endpoint. Its readiness probe 
 
 The Argo CD Application `chatapp` is defined in `argocd/chatapp-application.yaml`. It watches this repository's `main` branch and renders an explicit allow-list of backend, frontend, MongoDB Deployment/Service, and ChatApp Ingress manifests. It deliberately excludes manually managed Secrets, namespace creation, MongoDB PV/PVC/StorageClass, Argo CD resources, and F5 Helm configuration.
 
-The Application uses **manual sync**, has no automated self-heal, and sets `Prune=false`. Review the Argo CD diff before each manual sync. The latest verified state on 2026-12-26 is `Synced` / `Healthy`.
+The Application has **automated sync and self-heal enabled**, with pruning deliberately disabled (`prune: false`, `Prune=false`). On 2026-12-26, automated sync was verified by committing a ConfigMap label change and observing Argo CD apply it without manual intervention. Self-heal was verified by changing an existing Git-managed label on the live ConfigMap; controller logs showed `Synced -> OutOfSync`, an automated sync, and `OutOfSync -> Synced`, and the Git-defined label value was restored. The Application was subsequently `Synced` / `Healthy`. See `PROJECT-STATUS.md` for the detailed test evidence. Prune behavior was not tested, at the user's request.
 
 ### F5 Ingress health assessment note
 
 The live Argo CD ConfigMap `argocd-cm` has a custom Lua health assessment for `networking.k8s.io/Ingress`. It reports Healthy when the Ingress class is `chatapp-nginx` and the F5 mergeable-ingress annotation is `master` or `minion`. This check validates expected configuration metadata; it does not independently query F5 runtime acceptance. F5 acceptance was separately confirmed by normal `AddedOrUpdated` events for both ChatApp Ingress resources.
 
 This customization is currently a manual live-cluster change, not a manifest managed by the ChatApp Application. Do not assume a fresh cluster will contain it. The live backup was saved on the control-plane as `~/chatapp-gitops/argocd-cm-backup.yaml`; it is not a repository manifest.
+
+
+### Automated sync and self-heal verification
+
+The `chatapp` Argo CD Application uses automated sync with self-heal enabled and pruning disabled. Both automated sync and self-heal were verified on 2026-12-26. The self-heal test changed the existing Git-managed `gitops-test` label on `chatapp-backend-config`; Application Controller logs recorded `Synced -> OutOfSync`, automated sync, and `OutOfSync -> Synced`, and the desired Git value was restored. A temporary `manual-change` label was removed after testing. The remaining `gitops-test=autosync-demo` label is intentionally retained as the Git-managed demonstration label. Prune was not tested. See `PROJECT-STATUS.md` and `CLAUDE-PROJECT-HANDOFF.md` for detailed evidence.
