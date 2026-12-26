@@ -1685,3 +1685,56 @@ After the user pulls the latest changes:
 ### Teaching / workflow note
 
 The user objected to being asked to perform routine repository preparation steps that the assistant can do directly. For GitHub-backed edits, perform the work through the connected GitHub integration and ask the user only for the actual local pull or actions requiring their AWS console / live machine access. Avoid asking them to manually edit YAML or repeat repository work already completed by the assistant.
+
+
+## Authoritative architecture correction — 2026-12-26: ChatApp-only Ingress; Argo CD remains NodePort
+
+This is the user's latest explicit decision and supersedes the direct-NodePort architecture section immediately above. Preserve that previous section as historical decision context, but use this correction as the current target.
+
+### User's required final routing
+
+The user wants Kubernetes Ingress **only for ChatApp**, with path-based routing:
+
+| Host/path | Destination Service |
+|---|---|
+| `mychatapp.mywire.org/` | `chatapp-frontend:80` |
+| `mychatapp.mywire.org/api` | `chatapp-backend:5001` |
+| `mychatapp.mywire.org/socket.io` | `chatapp-backend:5001` |
+
+- Keep F5 NGINX Ingress Controller (not community ingress-nginx).
+- Keep the F5 Mergeable Ingress master and ChatApp minion in namespace `chatapp`.
+- Master owns hostname `mychatapp.mywire.org`; minion declares the three paths.
+- Preserve annotations `nginx.org/proxy-read-timeout: "3600s"`, `nginx.org/proxy-send-timeout: "3600s"`, and `nginx.org/websocket-services: "chatapp-backend"`.
+- The controller's HTTP NodePort is TCP `30080`; public ChatApp URL remains `http://mychatapp.mywire.org:30080`.
+- Frontend and backend Services are ClusterIP; frontend container NGINX continues its own proxy role as previously configured, but external Kubernetes path routing is handled by F5 NGINX Ingress.
+- Narrow controller `watchNamespace` to `chatapp`; Argo CD is not watched or routed by this controller.
+
+### Argo CD exposure remains separate
+
+- Keep `argocd/argocd-nodeport.yaml`, Service `argocd-server-nodeport`, NodePort TCP `30444`.
+- Do not restore `argocd/argocd-ingress.yaml`.
+- Intended direct URL remains `https://<WORKER-PUBLIC-IP>:30444/argocd/`; TLS/certificate behavior still requires live verification.
+- AWS SG TCP 30080 remains public for ChatApp; TCP 30444 should be restricted to the administrator's current public IPv4 `/32` according to the user's previously confirmed policy.
+
+### GitHub edits made and confirmed on 2026-12-26
+
+1. Changed `frontend/service.yaml` back to ClusterIP. Commit: `7e6d8c8526033817fa2d1cc25ac2f0bb3a06d131`.
+2. Restored `ingress/chatapp-master.yaml` with F5 Mergeable master annotation. Commit: `e6cb48527b825535ecbc5239c5eb5aed9bca7eb6`.
+3. Restored `ingress/chatapp-ingress.yaml` with `/`, `/api`, `/socket.io` routes plus WebSocket and timeout annotations. Commit: `e03b4b8b0f698649b70f5a4b3b4180a0d0d82394`.
+4. Restored `nginx-ingress/values.yaml` with chart controller configuration, NodePort 30080/30443, `externalTrafficPolicy: Local`, and `watchNamespace: "chatapp"`. Commit: `d2d88e05f31b42edb81421b2a79a2ef2f5714d17`.
+5. Updated `README.md` to document ChatApp-only path routing and separate Argo CD NodePort. Commit: `de10dcfd7e8d8b9b8abe5f633fcced9a5816e6fa`.
+6. Updated `PROJECT-STATUS.md` with this selected target and explicit live-cluster verification requirements. Commit: `44a402873df20df9857326083937260af53b6540`.
+7. This handoff correction is being appended now; confirm its commit result before claiming completion.
+
+### Not yet applied to the live cluster
+
+GitHub changes do not alter live Kubernetes resources. After user pulls:
+1. Inspect live Helm release, controller Service/Pods, IngressClass, all ChatApp/Argo CD Ingresses, frontend Service type, and current application health.
+2. If the F5 release still exists, compare current Helm values with the restored repository values and run a controlled Helm upgrade using `nginx-ingress/values.yaml`; do not blindly uninstall/reinstall.
+3. Apply `ingress/chatapp-master.yaml` and `ingress/chatapp-ingress.yaml`.
+4. Ensure `chatapp-frontend` is ClusterIP and backend/MongoDB remain ClusterIP.
+5. Verify F5 controller reports the Ingress resources accepted, and verify root, API, and Socket.IO paths. For Socket.IO confirm HTTP 101 WebSocket upgrade in controller logs/browser.
+6. Ensure no Argo CD Ingress exists; apply/check `argocd-server-nodeport` on 30444 separately.
+7. Verify AWS Security Group rules and Argo CD direct access separately. Never claim these live steps are complete from GitHub commits alone.
+
+The user asked the assistant to perform repository edits directly and then let them pull. Do not ask them to manually recreate YAML or do routine GitHub editing.
