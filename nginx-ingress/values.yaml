@@ -11,7 +11,7 @@ controller:
   service:
     create: true
     type: NodePort
-    externalTrafficPolicy: Cluster
+    externalTrafficPolicy: Local
 
     httpPort:
       enable: true
