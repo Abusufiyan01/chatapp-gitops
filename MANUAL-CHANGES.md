@@ -170,7 +170,7 @@ The environment templates ending in `.env.example` contain placeholders only. Re
 
 When rebuilding the cluster, recreate these Secrets from securely stored credentials before applying the MongoDB and backend Deployments. Do not print Secret values during verification.
 
-## 13. External Ingress Access and Dynu Dynamic DNS
+## 13. Previous external Ingress access and Dynu Dynamic DNS (historical)
 
 The application is exposed externally through the F5 NGINX Ingress Controller using a NodePort service.
 
@@ -216,7 +216,7 @@ The Dynu IP-update password is a secret. It must remain in the root-protected wo
 - The updater can refresh DNS only while the worker is running and has outbound network connectivity. DNS caching/propagation can cause a short delay after an address change.
 - Dynu DNS automation does not reserve or make the EC2 public IPv4 address static. It updates the hostname to follow the current address.
 
-## 14. F5 NGINX Ingress Controller Helm Installation
+## 14. Previous F5 NGINX Ingress Controller Helm Installation (historical; removal selected)
 
 The ChatApp application resources are maintained as native Kubernetes YAML. Helm is used for the third-party F5 NGINX Ingress Controller.
 
@@ -245,7 +245,7 @@ The chart reference and version are pinned. The values configure one controller 
 **Resource sizing decision (2026-12-24):** retain the chart's existing controller requests of `100m` CPU and `128Mi` memory. The observed controller memory usage was approximately `96.7Mi`; worker allocatable memory was approximately `3.62Gi`, with about `2.7Gi` available at the time of inspection. The worker had no MemoryPressure, DiskPressure, or PIDPressure and was Ready. Keep limits unset for now rather than imposing arbitrary limits from a single snapshot; reassess using sustained usage and workload growth.
 
 
-## 15. Ingress and WebSocket verification evidence
+## 15. Previous Ingress and WebSocket verification evidence (historical)
 
 Live verification was performed on 2026-12-24 from the control-plane node.
 
@@ -276,7 +276,7 @@ On 2026-12-24, both Kubernetes EC2 nodes reported boot time `08:23:52 UTC`; the 
 This strongly suggests the observed restart wave was associated with a coordinated EC2 node reboot. The historical `SandboxChanged` event was no longer present in the current Kubernetes event list, and the available evidence does not identify what initiated the reboot. Treat the reboot correlation as an evidence-based inference, not a confirmed root cause. If attribution is required, inspect EC2 instance state history, EC2 system logs, and CloudTrail events for the relevant time window.
 
 
-## 17. Argo CD access decision and private administration path
+## 17. Earlier Argo CD private-access decision (superseded by 2026-12-26 decision below)
 
 **Decision recorded: 2026-12-25 — Argo CD UI should be private, not publicly exposed.**
 
@@ -383,3 +383,49 @@ Complete this table with evidence after the audit and again after implementing t
 | ChatApp | Public HTTP through F5 NGINX Ingress NodePort TCP 30080 and Dynu hostname | Public internet, subject to the AWS security-group rule; demo is HTTP-only | See Sections 13 and 15 |
 
 **Do not mark Jenkins or SonarQube as private until all of the following are verified:** Docker bindings are loopback-only, host listeners are loopback-only, inbound security-group rules for TCP 8080 and 9000 are removed, the SSH tunnel works from Windows, both browser UIs load through localhost, and Jenkins can still reach SonarQube over `ci-network` and complete a pipeline analysis. Record the final URLs, rule changes, test results, and date here after completion.
+
+
+## 19. Direct NodePort architecture decision — 2026-12-26
+
+The user selected removal of F5 NGINX Ingress Controller and direct Kubernetes NodePort access. This section supersedes the previous F5 Ingress deployment and the earlier SSH-tunnel-only Argo CD access proposal in Section 17.
+
+### Target Service exposure
+
+| Workload | Service | Type | Port mapping |
+|---|---|---|---|
+| ChatApp frontend | `chatapp-frontend` | NodePort | Service TCP 80 → NodePort TCP 30080 |
+| ChatApp backend | `chatapp-backend` | ClusterIP | TCP 5001 |
+| MongoDB | `mongo` | ClusterIP | TCP 27017 |
+| Argo CD | `argocd-server-nodeport` | NodePort | Service TCP 443 → targetPort 8080, NodePort TCP 30444 |
+
+The frontend's Nginx process inside the frontend container continues to proxy API and Socket.IO paths to the backend ClusterIP Service. No Kubernetes Ingress controller is required for that internal application routing.
+
+### Public URLs and AWS security group
+
+- ChatApp: `http://mychatapp.mywire.org:30080` (HTTP-only demo; TCP 30080 remains publicly reachable for the demo).
+- Argo CD: `https://<WORKER-PUBLIC-IP>:30444/argocd/` (the browser's TLS/certificate behavior must be tested; do not claim a trusted certificate without evidence).
+- AWS Security Group `k8s-nodes-sg`: retain TCP 30080 for the public ChatApp demo. Allow TCP 30444 only from the administrator's current public IPv4 address as a `/32`; do not open it broadly.
+- Dynu continues to update the worker's public IPv4 address. The NodePort is reachable on the worker node whose address the hostname resolves to.
+
+### GitOps changes made on 2026-12-26
+
+- `frontend/service.yaml` changed to NodePort with fixed `nodePort: 30080`.
+- Deleted `ingress/chatapp-master.yaml` and `ingress/chatapp-ingress.yaml`.
+- Deleted `nginx-ingress/values.yaml`.
+- Kept `argocd/argocd-nodeport.yaml` with NodePort `30444`.
+- Updated README and project status to describe the selected direct NodePort architecture.
+
+### Live implementation checklist — pending
+
+- [ ] Pull the latest GitOps `main` branch on the control-plane.
+- [ ] Record the live frontend Service, endpoints, Ingresses, and F5 Helm release before changing anything.
+- [ ] Free TCP NodePort 30080 by uninstalling the F5 Helm release; remove the live ChatApp Ingress resources.
+- [ ] Apply the updated frontend Service manifest and verify NodePort TCP 30080 and healthy endpoints.
+- [ ] Verify ChatApp frontend, API, and Socket.IO externally.
+- [ ] Remove any remaining live Argo CD Ingress route from the former F5 shared hostname/port.
+- [ ] Apply and verify Argo CD NodePort Service TCP 30444.
+- [ ] Update AWS Security Group TCP 30444 to the administrator's current public IP `/32`; leave ChatApp TCP 30080 public.
+- [ ] Verify Argo CD direct access and TLS/certificate behavior.
+- [ ] Confirm no F5 controller Pods, Services, IngressClass, or Helm release remain.
+
+**Important:** GitHub manifest/document changes are complete, but they do not modify the running Kubernetes cluster or AWS Security Group. The live cutover remains pending. Do not uninstall F5 until the updated GitOps repository has been pulled and the current live state recorded.
