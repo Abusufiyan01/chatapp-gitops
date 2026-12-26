@@ -26,8 +26,8 @@ The design prioritizes zero/additional-low-cost infrastructure. It avoids EKS, a
 | 5 | AWS EC2 infrastructure and kubeadm Kubernetes cluster | Complete for the current manually provisioned cluster |
 | 6 | MongoDB Kubernetes deployment and persistent storage | Deployed and verified; backup/restore remains outstanding |
 | 7 | Backend and frontend Kubernetes deployment | Deployed; application API and user workflows tested |
-| 8 | Direct NodePort access, Dynu DNS/DDNS, and external application access | Selected; GitOps manifest updated, live cutover pending |
-| 9 | Argo CD installation and private access setup | Installed; private access decision made; GitOps Application not yet created |
+| 8 | F5 NGINX Ingress for ChatApp, Dynu DNS/DDNS, and external application access | F5 live; post-upgrade ChatApp regression test still pending |
+| 9 | Argo CD installation and separate NodePort access | Installed; NodePort 30444 and public login-page access verified; GitOps Application not yet created |
 | 10 | Jenkins-to-GitOps image promotion and automated deployment flow | Pending; implement after initial Argo CD reconciliation |
 | 11 | Prometheus and Grafana monitoring | Pending (Metrics Server is installed; it is not a replacement) |
 | 12 | Kubernetes feature demonstrations and operational exercises | Pending |
@@ -275,3 +275,73 @@ This decision supersedes the direct-NodePort architecture described in earlier h
 ### Live-cluster status
 
 These are GitHub manifest/document changes only. They do not install/upgrade the Helm release, apply Ingress resources, or alter AWS Security Groups. The live cluster must be inspected before applying changes. In particular, check whether the F5 release/controller still exists and whether the frontend Service is currently NodePort or ClusterIP. Apply the Helm values and ChatApp Ingress resources as needed, then verify all three paths and Socket.IO WebSocket upgrade. Verify Argo CD direct NodePort separately; do not route it through the ChatApp Ingress.
+
+
+## 9. Verified architecture and live changes — 2026-12-26
+
+This section is the current source of truth and supersedes earlier status statements describing direct frontend NodePort access or private SSH-tunnel-only Argo CD access.
+
+### Current exposure architecture
+
+| Component | Current access | Verified state |
+|---|---|---|
+| ChatApp | F5 NGINX Ingress HTTP NodePort 30080; `http://mychatapp.mywire.org:30080` | F5 controller and ChatApp Ingress resources are live; perform a fresh post-upgrade public regression test |
+| F5 NGINX HTTPS listener | NodePort 30443 | Service port exists; no trusted app certificate is established |
+| Argo CD | Dedicated Service `argocd-server-nodeport`, NodePort 30444, path `/argocd/` | Internal HTTP 200 and public browser login page confirmed |
+| Backend | ClusterIP `chatapp-backend:5001` | Remains internal |
+| Frontend | ClusterIP `chatapp-frontend:80` | Remains internal |
+| MongoDB | ClusterIP `mongo:27017` | Remains internal |
+
+### F5 NGINX configuration now live
+
+- Product: F5 NGINX Ingress Controller (not community ingress-nginx).
+- Helm release `nginx-ingress`, namespace `nginx-ingress`, chart 2.9.2, controller 5.8.2.
+- Helm revision 4, status `deployed`.
+- Controller rollout completed; new Pod observed `1/1 Running`.
+- Live `watchNamespace: chatapp`.
+- Controller Service NodePorts: HTTP 30080 and HTTPS 30443; `externalTrafficPolicy: Local`.
+- IngressClass: `chatapp-nginx`.
+- Mergeable Ingress master `chatapp-master` and minion `chatapp-ingress` in namespace `chatapp`.
+- Routes: `/` → `chatapp-frontend:80`; `/api` and `/socket.io` → `chatapp-backend:5001`.
+- Minion retains WebSocket service annotation and 3600-second proxy read/send timeouts.
+
+### Argo CD NodePort now live
+
+- Applied `argocd/argocd-nodeport.yaml`; Service `argocd-server-nodeport` was created in namespace `argocd`.
+- Service type NodePort, Service port 443 → targetPort 8080, NodePort TCP 30444.
+- Endpoint observed: `192.168.230.31:8080`.
+- Deleted live `argocd-ingress`; subsequent `kubectl get ingress -A` showed only the two ChatApp Ingress resources.
+- Internal test `curl -k -I --connect-timeout 5 https://172.31.34.18:30444/argocd/` returned `HTTP/1.1 200 OK`.
+- Public browser later displayed the Argo CD login page at `https://13.233.165.112:30444/argocd/`. Successful login has not yet been demonstrated.
+- Browser showed “Not secure”; TLS responds, but a publicly trusted certificate matching the IP/hostname is not configured/verified.
+- Initial public curl to `13.233.165.112:30444` timed out. The user subsequently changed AWS network access and the browser loaded the login page. Exact Security Group source CIDR was not captured; inspect the actual inbound rule before documenting its security scope.
+
+### Commands executed for the live change
+
+On Kubernetes control-plane EC2:
+```bash
+kubectl apply -f argocd/argocd-nodeport.yaml
+kubectl delete ingress argocd-ingress -n argocd
+
+helm upgrade nginx-ingress ./ingress-nginx/nginx-ingress-2.9.2.tgz \
+  --namespace nginx-ingress \
+  --values nginx-ingress/values.yaml
+
+kubectl rollout status deployment/nginx-ingress-controller -n nginx-ingress
+helm get values nginx-ingress -n nginx-ingress
+```
+
+The Helm upgrade was in-place; no reinstall was performed. It changed the live controller watch namespace from `chatapp,argocd` to `chatapp` while preserving the controller NodePorts and other values.
+
+### Remaining verification and work
+
+1. Re-test public ChatApp after the F5 upgrade: homepage, API, and Socket.IO WebSocket HTTP 101. The user had confirmed ChatApp worked before; this latest post-upgrade regression test is outstanding.
+2. Inspect AWS Security Group `k8s-nodes-sg` rules for TCP 30080, 30443, and 30444. ChatApp remains public for demos. Admin UI access policy: broad access during short normal work sessions if needed due changing hotspot IP; restrict Jenkins, SonarQube, and Argo CD admin ports to current PC public IPv4 `/32` before interviews/demos. Keep strong authentication. Do not assume port 30444's source rule from browser reachability.
+3. Verify successful Argo CD login. Login-page display alone is not proof of authentication.
+4. TLS certificate is not publicly trusted; HTTPS should not be described as fully secured until certificate identity/trust is addressed.
+5. Argo CD Application and GitOps reconciliation are still pending. Create a narrowly scoped Application; do not recursively sync the repository root. Begin with manual sync, `prune: false`, no self-heal; exclude local PV/StorageClass and manually managed Secrets initially until ownership/lifecycle are reviewed.
+6. Continue Jenkins-to-GitOps image promotion, Prometheus/Grafana, Kubernetes feature exercises, security/reliability hardening, Terraform, MongoDB backup/restore, final end-to-end audit and cost-control documentation.
+
+### Local repository note
+
+On control-plane, `git status` showed branch `main` up to date with `origin/main`, with one untracked directory `ingress-nginx/`. It contained only the downloaded chart archive `nginx-ingress-2.9.2.tgz` (368,178 bytes), used for the Helm upgrade. It is not another controller installation. Do not delete it without checking whether it is still needed. After these documentation commits, pull latest `main` on Windows and control-plane before continuing.
