@@ -1632,3 +1632,56 @@ The user clarified that Argo CD should be restricted using an AWS Security Group
 - AWS Security Group TCP 30444 has not yet been added. Obtain/confirm the user's current public IP at implementation time and add only that IP `/32`.
 - Verify direct HTTPS access, browser certificate behavior, and that public `http://mychatapp.mywire.org:30080/argocd/` no longer serves Argo CD.
 - Do not claim Argo CD is IP-restricted until the AWS rule and both positive/negative access tests are verified.
+
+
+## Progress update — 2026-12-26: User selected direct NodePort architecture; GitOps repository updated
+
+The user explicitly chose to remove F5 NGINX Ingress and return to direct Kubernetes NodePort access. The assistant performed the GitHub repository edits directly so the user only needs to pull the updated repository on Windows and then on the control-plane when ready. Do not ask the user to manually edit these files.
+
+### Why this change was selected
+
+ChatApp was initially accessible through a direct NodePort before F5 NGINX was introduced. The F5 master/minion architecture was later added to provide hostname/path-based routing through one shared listener. The user now prefers the simpler direct NodePort architecture. The frontend's own Nginx reverse proxy still handles API and Socket.IO paths internally; Kubernetes Ingress is not needed for that.
+
+### Target architecture
+
+| Component | Service | Type / exposure |
+|---|---|---|
+| ChatApp frontend | `chatapp-frontend` | NodePort TCP 30080 (Service port 80 → targetPort 80) |
+| ChatApp backend | `chatapp-backend` | ClusterIP TCP 5001 |
+| MongoDB | `mongo` | ClusterIP TCP 27017 |
+| Argo CD | `argocd-server-nodeport` | NodePort TCP 30444 (Service port 443 → targetPort 8080) |
+
+- ChatApp remains public at `http://mychatapp.mywire.org:30080`; Dynu continues to point the hostname at the worker's current public IPv4.
+- Frontend Nginx inside the frontend container proxies `/api` and `/socket.io` to `chatapp-backend:5001`.
+- Argo CD is accessed independently at `https://<WORKER-PUBLIC-IP>:30444/argocd/`; keep AWS SG TCP 30444 restricted to the administrator's current public IP `/32`.
+- Keep AWS SG TCP 30080 open for the public ChatApp demo.
+- TLS behavior on the direct Argo CD NodePort is not yet verified; do not claim a browser-trusted certificate.
+
+### GitHub edits completed and confirmed
+
+1. Updated `frontend/service.yaml` to `type: NodePort` and `nodePort: 30080`. Commit: `21af59681ce5966ac8cc6c71de90803fa7b2d035`.
+2. Deleted `ingress/chatapp-master.yaml`. Commit: `2c7c4581d7fdbdc88bffb535e6456983d6fff675`.
+3. Deleted `ingress/chatapp-ingress.yaml`. Commit: `b6e1a47fada16932444f38908e0d42f1120ddfe6`.
+4. Deleted `nginx-ingress/values.yaml`. Commit: `351c7cc2cc027471ef5a34f6ae333af63d4abe92`.
+5. Kept `argocd/argocd-nodeport.yaml` (NodePort 30444). No changes were made to the Argo CD basehref/rootpath ConfigMap.
+6. Updated `README.md`, `PROJECT-STATUS.md`, and `MANUAL-CHANGES.md` to document the direct NodePort target and distinguish historical F5 work from the pending live cutover.
+7. This handoff update is being appended to preserve the decision and exact pending work.
+
+### Critical live-cluster sequencing — NOT YET DONE
+
+The GitHub changes above do not change Kubernetes resources. F5 currently owns NodePort TCP 30080 through its controller Service. A frontend Service cannot claim the same NodePort until F5's Service releases it.
+
+After the user pulls the latest changes:
+1. On control-plane, inspect and record live state: frontend Service, frontend Endpoints, all Ingresses in `chatapp` and `argocd`, F5 Service/Pods, Helm release list, and app health.
+2. Delete live ChatApp Ingress resources and any remaining Argo CD Ingress (the old Argo CD manifest had already been removed from Git in an earlier commit, but live state must still be inspected).
+3. Uninstall the F5 Helm release `nginx-ingress` from namespace `nginx-ingress`, which removes its NodePort Service and releases TCP 30080. Verify release/controller resources are gone. Do not delete unrelated namespaces or cluster networking components.
+4. Apply the updated `frontend/service.yaml` to claim NodePort 30080. Verify Service type/port, endpoints, and that frontend Pods remain Ready.
+5. Test ChatApp externally at `http://mychatapp.mywire.org:30080`, then test login/API and real-time Socket.IO. The frontend container's Nginx handles API and WebSocket proxying.
+6. Apply `argocd/argocd-nodeport.yaml` if it is not already live. Verify its endpoints and NodePort 30444.
+7. In AWS Console, allow TCP 30444 only from the user's current public IPv4 `/32`; retain TCP 30080 broad for ChatApp. Never assume an earlier client IP is still current.
+8. Test Argo CD direct URL, TLS/certificate behavior, and ensure the old `:30080/argocd/` route no longer serves Argo CD.
+9. Update GitHub documentation again with verified live cutover results, fetching the latest file and SHA before each update.
+
+### Teaching / workflow note
+
+The user objected to being asked to perform routine repository preparation steps that the assistant can do directly. For GitHub-backed edits, perform the work through the connected GitHub integration and ask the user only for the actual local pull or actions requiring their AWS console / live machine access. Avoid asking them to manually edit YAML or repeat repository work already completed by the assistant.
