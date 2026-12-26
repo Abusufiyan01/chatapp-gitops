@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: chatapp-backend-config
   namespace: chatapp
+  labels:
+    gitops-test: "autosync-demo"
 data:
   PORT: "5001"
   NODE_ENV: "production"
