@@ -317,3 +317,69 @@ The current AWS security-group documentation records public TCP 30080 for the ap
 ### Jenkins and SonarQube comparison — evidence limitation
 Claude's note says Jenkins and SonarQube were given private SSH-tunnel access. The current GitOps documentation and verified project context do not establish the exact access configuration for those services. Do not copy that statement into infrastructure records as a verified fact until their current access method is inspected. The Argo CD decision above stands independently: use private SSH-tunnel access.
 
+
+
+## 18. Jenkins and SonarQube access audit — pending verification
+
+**Audit requested: 2026-12-26.** The goal is to establish the actual network exposure of Jenkins and SonarQube before changing their Docker port bindings or AWS security-group rules. This section records the audit plan and proposed target; it does not claim that either service has already been secured or moved to SSH-tunnel access.
+
+### Current state — not yet verified
+
+The following details must be collected from the running Jenkins EC2 instance and AWS Console before making changes:
+
+| Service | Current URL / access method | Docker published-port binding | Host listening address | AWS inbound rule / source | Status |
+|---|---|---|---|---|---|
+| Jenkins | Not yet supplied; record the exact URL currently used by the administrator | Pending `docker ps` inspection | Pending `ss` inspection (TCP 8080) | Pending Jenkins EC2 security-group inspection (TCP 8080) | Audit pending |
+| SonarQube | Not yet supplied; record the exact URL currently used by the administrator | Pending `docker ps` inspection | Pending `ss` inspection (TCP 9000) | Pending Jenkins EC2 security-group inspection (TCP 9000) | Audit pending |
+| SSH to Jenkins EC2 | Current SSH command/source not yet confirmed | Not applicable | Pending security-group review (TCP 22) | Pending Jenkins EC2 security-group inspection (TCP 22) | Audit pending |
+
+Do not fill these fields with assumed public IPs, URLs, bindings, or source CIDRs. Update this table after collecting actual evidence.
+
+### Evidence collection
+
+On the **Jenkins EC2 instance**, run:
+
+```bash
+docker ps --format "table {{.Names}}\\t{{.Ports}}"
+sudo ss -lntp | grep -E ':8080|:9000'
+```
+
+Interpretation:
+- A Docker published binding such as `0.0.0.0:8080->8080/tcp` publishes the container port on all IPv4 host interfaces.
+- A binding such as `127.0.0.1:8080->8080/tcp` publishes it only on the host loopback interface.
+- In `ss`, `0.0.0.0:8080` means the host listener is bound to all IPv4 interfaces; `127.0.0.1:8080` means it is loopback-only. Check IPv6 listeners separately if present.
+- Inspect the Jenkins EC2 instance's attached AWS security group in **EC2 → Instances → Jenkins instance → Security → Security groups → Inbound rules**. Record the protocol, port, and source for TCP 22, 8080, and 9000. A screenshot or written description is sufficient for the project record; do not include credentials.
+
+The administrator should also record the exact Jenkins and SonarQube URLs currently typed into the browser. These details, together with the host and security-group evidence, determine whether the services are reachable publicly, restricted by source CIDR, or already private.
+
+### Proposed target and decision criteria
+
+**Recommended target: private administration through SSH local port forwarding**, provided the audit confirms the change can be made without disrupting required integrations.
+
+- Publish Jenkins on the Jenkins EC2 host loopback only, using a Docker host binding equivalent to `127.0.0.1:8080:8080`.
+- Publish SonarQube on the Jenkins EC2 host loopback only, using a Docker host binding equivalent to `127.0.0.1:9000:9000`.
+- Remove the Jenkins EC2 security-group inbound rules for TCP 8080 and TCP 9000 after verifying that no required external system depends on them.
+- Retain SSH access on TCP 22, but restrict its source to a trusted address or use an appropriate controlled access path. If the administrator's hotspot/public IP changes frequently, a fixed `/32` allowlist may require repeated updates; an SSH tunnel still requires SSH network access, but avoids separately exposing the Jenkins and SonarQube web ports.
+- Use one SSH session from the administrator's Windows PC with two local forwards, for example local port 8080 to Jenkins host loopback port 8080 and local port 9000 to Jenkins host loopback port 9000. The exact SSH command and final browser URLs must be documented after the real host address, username, and key path are confirmed.
+- Preserve Jenkins-to-SonarQube communication over the existing Docker `ci-network`. Loopback-only host publishing should not alter container-to-container communication on that Docker network.
+- Before removing inbound web rules, verify the Jenkins pipeline's trigger mechanism and any external callbacks, webhooks, agents, or integrations. The stated use of SCM polling suggests inbound GitHub webhook access may not be required, but confirm the actual Jenkins job configuration rather than assuming.
+- Recreate/redeploy containers only after reviewing the current Compose or Docker configuration, preserving volumes, environment, networks, credentials, and restart policy. Do not delete persistent Jenkins or SonarQube data.
+
+### Why loopback binding and SSH tunneling are recommended
+
+A service bound to `0.0.0.0` listens on every IPv4 interface. Its external reachability is then controlled primarily by network firewalls/security groups and any host firewall. A mistakenly broad or newly added firewall rule can expose the service. Binding the published port to `127.0.0.1` adds a host-level restriction: remote machines cannot connect directly to that listener through the instance's network interfaces, even if a security-group rule is accidentally opened for that port. This is defense in depth, not a replacement for security-group rules or authentication.
+
+An SSH tunnel encrypts the administrator's connection and forwards traffic through an authenticated SSH session. Unlike a web-port `/32` allowlist, the administrator does not need separate inbound rules for ports 8080 and 9000, and the local browser can continue using localhost when the administrator's public IP changes. The SSH endpoint still needs to be reachable and protected; changing client IPs can still affect a source-restricted SSH rule.
+
+### Service access inventory — update after verification
+
+Complete this table with evidence after the audit and again after implementing the chosen access model.
+
+| Service | Intended access method | Who can reach it | Verification |
+|---|---|---|---|
+| Jenkins | Target: SSH tunnel to host loopback; current method pending audit | Target: administrator with permitted SSH access and credentials; current reachability pending audit | Pending |
+| SonarQube | Target: same SSH tunnel using a second local forward; current method pending audit | Target: administrator with permitted SSH access and credentials; current reachability pending audit | Pending |
+| Argo CD | Chosen design: control-plane loopback port-forward carried over SSH; public Ingress removal and tunnel test are tracked in Section 17 | Target: administrator with permitted SSH access and Argo CD credentials | Implementation and verification tracked in Section 17 |
+| ChatApp | Public HTTP through F5 NGINX Ingress NodePort TCP 30080 and Dynu hostname | Public internet, subject to the AWS security-group rule; demo is HTTP-only | See Sections 13 and 15 |
+
+**Do not mark Jenkins or SonarQube as private until all of the following are verified:** Docker bindings are loopback-only, host listeners are loopback-only, inbound security-group rules for TCP 8080 and 9000 are removed, the SSH tunnel works from Windows, both browser UIs load through localhost, and Jenkins can still reach SonarQube over `ci-network` and complete a pipeline analysis. Record the final URLs, rule changes, test results, and date here after completion.
