@@ -345,3 +345,16 @@ The Helm upgrade was in-place; no reinstall was performed. It changed the live c
 ### Local repository note
 
 On control-plane, `git status` showed branch `main` up to date with `origin/main`, with one untracked directory `ingress-nginx/`. It contained only the downloaded chart archive `nginx-ingress-2.9.2.tgz` (368,178 bytes), used for the Helm upgrade. It is not another controller installation. Do not delete it without checking whether it is still needed. After these documentation commits, pull latest `main` on Windows and control-plane before continuing.
+
+
+## 2026-12-26 — Argo CD Application manifest prepared (not yet applied)
+
+- User authenticated successfully to Argo CD v3.6.7 UI; the empty Applications page was expected because no Application CR existed.
+- User re-tested public ChatApp and supplied a screenshot showing the chat interface and existing conversation; frontend reachability verified, full API/WebSocket regression still pending.
+- Added `argocd/chatapp-application.yaml` to GitHub main (commit `85cbd5d41b333c4f9f00eb212ae25cb31dc0a25c`; blob `040ffb26f517bfb974f3c669aab23a414825a0f7`).
+- App source is repository root with recursive directory rendering and explicit include allow-list for backend/*.yaml, frontend/*.yaml, mongodb/deployment.yaml, mongodb/service.yaml, and ingress/*.yaml.
+- Included resources: backend ConfigMap/Deployment/Service; frontend Deployment/Service; MongoDB Deployment/Service; ChatApp master/minion Ingress.
+- Excluded: Secrets, namespace, MongoDB PV/PVC/StorageClass, Argo CD resources, F5 Helm values/chart, and unrelated files.
+- Destination is in-cluster Kubernetes API, namespace chatapp. Sync is manual; Prune=false; no automated sync/self-heal.
+- **Not yet live:** manifest has not been pulled to control-plane or applied. No Argo CD reconciliation has occurred.
+- Next: pull latest main on Windows/control-plane, inspect manifest, server-side dry-run, apply Application CR, inspect resource list/diff, and wait for review before manual Sync.
