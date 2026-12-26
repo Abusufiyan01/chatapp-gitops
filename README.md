@@ -20,7 +20,7 @@ The manifests currently cover:
 
 ```text
 .
-├── frontend/
+├── argocd/\n│   ├── argocd-cmd-params-cm.yaml\n│   ├── argocd-nodeport.yaml\n│   └── chatapp-application.yaml\n├── ingress/\n│   ├── chatapp-master.yaml\n│   └── chatapp-ingress.yaml\n├── nginx-ingress/\n│   └── values.yaml\n├── frontend/
 │   ├── deployment.yaml
 │   └── service.yaml
 ├── backend/
@@ -155,7 +155,7 @@ The public demo hostname is `mychatapp.mywire.org` and points to the worker's cu
 
 `http://mychatapp.mywire.org:30080`
 
-This design uses the frontend Service's NodePort directly. It does not require an Ingress controller, IngressClass, or Ingress resources. The demo is HTTP-only; do not use real or sensitive credentials on this endpoint. The Argo CD UI uses a separate NodePort Service on TCP `30444`, which must be restricted in the AWS security group to the administrator's current public IP `/32`.
+The F5 NGINX Ingress Controller is the public entry point for ChatApp. Its HTTP listener is exposed through NodePort TCP `30080`; the ChatApp master/minion Ingress pair routes `/` to `chatapp-frontend:80`, and `/api` plus `/socket.io` to `chatapp-backend:5001`. The public demo URL is `http://mychatapp.mywire.org:30080`. The app endpoint is HTTP-only; do not use real or sensitive credentials on this endpoint. Argo CD is separate from the ChatApp Ingress and is exposed through `argocd-server-nodeport` on TCP `30444` at `https://<WORKER-PUBLIC-IP>:30444/argocd/`. Verify the actual AWS Security Group source range and TLS certificate before describing Argo CD access as secured; the user's policy is to restrict admin UI ports to the current PC public IPv4 `/32` before interviews/demos.
 
 ## Verification
 
@@ -191,3 +191,16 @@ The backend liveness probe checks the HTTP health endpoint. Its readiness probe 
 - Commit only placeholder `.env.example` files.
 - Restrict SSH and Kubernetes API access to trusted sources.
 - Kubernetes Secret data is base64-encoded by default, not encrypted merely because it is a Secret. Protect API access and configure encryption at rest for production clusters.
+
+
+## Argo CD GitOps management
+
+The Argo CD Application `chatapp` is defined in `argocd/chatapp-application.yaml`. It watches this repository's `main` branch and renders an explicit allow-list of backend, frontend, MongoDB Deployment/Service, and ChatApp Ingress manifests. It deliberately excludes manually managed Secrets, namespace creation, MongoDB PV/PVC/StorageClass, Argo CD resources, and F5 Helm configuration.
+
+The Application uses **manual sync**, has no automated self-heal, and sets `Prune=false`. Review the Argo CD diff before each manual sync. The latest verified state on 2026-12-26 is `Synced` / `Healthy`.
+
+### F5 Ingress health assessment note
+
+The live Argo CD ConfigMap `argocd-cm` has a custom Lua health assessment for `networking.k8s.io/Ingress`. It reports Healthy when the Ingress class is `chatapp-nginx` and the F5 mergeable-ingress annotation is `master` or `minion`. This check validates expected configuration metadata; it does not independently query F5 runtime acceptance. F5 acceptance was separately confirmed by normal `AddedOrUpdated` events for both ChatApp Ingress resources.
+
+This customization is currently a manual live-cluster change, not a manifest managed by the ChatApp Application. Do not assume a fresh cluster will contain it. The live backup was saved on the control-plane as `~/chatapp-gitops/argocd-cm-backup.yaml`; it is not a repository manifest.
