@@ -517,3 +517,52 @@ Both ChatApp Ingress objects had `status.loadBalancer: {}`, while F5's controlle
 - Do not add the full live `argocd-cm` ConfigMap to the ChatApp Application. If managing it declaratively later, design a separate Argo CD platform/configuration ownership approach and preserve all existing ConfigMap keys.
 - The backup file is in the control-plane GitOps working directory. It was not confirmed as committed; keep it out of Git unless intentionally reviewed. It contains cluster configuration metadata and should be handled as an operational backup.
 - No F5 Helm values, Ingress routing, ChatApp workload, Service, or MongoDB resources were changed during this health customization.
+
+
+## Argo CD automated sync and self-heal verification — 2026-12-26
+
+### Configuration verified
+
+- Argo CD v3.6.7 Application: `chatapp` in namespace `argocd`.
+- Application source: GitOps repository `main`, path `.`, with the existing explicit include allow-list.
+- Automated sync is enabled with `selfHeal: true`.
+- Pruning remains deliberately disabled: `prune: false` and sync option `Prune=false`.
+- The Application was observed `Synced` and `Healthy` after the tests.
+- The live `argocd-cm` configuration was inspected. Its ConfigMap `ignoreResourceUpdates` rules concern selected annotations/status; no ConfigMap label-difference ignore rule was found. The Application has no `spec.ignoreDifferences` configured.
+
+### Auto-Sync test — passed
+
+- A Git-managed label `gitops-test: "autosync-demo"` was added to `backend/configmap.yaml` and pushed in commit `4c9da0b` (after the automated-sync configuration commit `4e49771`).
+- After pulling the repository on the control-plane, Argo CD automatically applied the label to live ConfigMap `chatapp-backend-config` without a manual sync.
+- This verified Git revision change → Argo CD automated reconciliation → live Kubernetes update.
+
+### Self-Heal test — passed
+
+- An initial test added a new live-only label `manual-change=test`. It remained present during that test, while Argo CD continued to report the ConfigMap as Synced. Do not claim that this first test proved Self-Heal or assign a definitive root cause to that behavior.
+- A controlled follow-up changed an existing Git-managed label using:
+  `kubectl label configmap chatapp-backend-config -n chatapp gitops-test=manual-test --overwrite`.
+- The command reported the label update, and the immediate subsequent read showed the Git value `autosync-demo` again.
+- Application Controller logs at **2026-12-26 11:55:18 UTC** explicitly recorded:
+  - sync status transition `Synced -> OutOfSync`;
+  - initiation of automated sync to revision `4c9da0b85520bbd5f4686afb4aaf1544d46ef5c0`;
+  - application of `ConfigMap/chatapp-backend-config` by `argocd-controller`;
+  - successful partial sync.
+- At **11:55:19 UTC**, logs recorded the status transition `OutOfSync -> Synced`.
+- This is direct evidence that Self-Heal detected drift in an existing Git-managed field and restored the desired value.
+
+### Cleanup and current test state
+
+- The temporary live-only label was removed with:
+  `kubectl label configmap chatapp-backend-config -n chatapp manual-change-`.
+- The final live label output was:
+  `{"gitops-test":"autosync-demo"}`.
+- Keep `gitops-test: "autosync-demo"` in Git and live state as the harmless Auto-Sync demonstration label unless the user later asks to remove it from both.
+- Do not remove or change project resources as part of documentation updates.
+
+### Current interpretation and remaining work
+
+- **Auto-Sync: verified. Self-Heal: verified. Prune: disabled and not tested.**
+- The user explicitly chose to skip a Prune demonstration.
+- Automated sync and self-heal only apply to resources included in the Application's desired manifests; they do not mean every cluster resource is managed by this Application.
+- Continue to keep Secrets, MongoDB local storage resources, namespace setup, Argo CD platform configuration, and F5 Helm configuration outside this Application's existing include allow-list unless ownership is deliberately redesigned.
+- Do not describe the first added-only `manual-change` label test as a successful Self-Heal test. The successful evidence is the later modification of the Git-managed `gitops-test` label.
