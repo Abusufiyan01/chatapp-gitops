@@ -457,3 +457,63 @@ This section supersedes the direct-NodePort target described in Section 19. Sect
 ### GitOps state versus live state
 
 The GitOps repository has been restored to this target architecture: frontend ClusterIP, ChatApp master/minion Ingress manifests, and F5 Helm values with HTTP NodePort 30080, HTTPS NodePort 30443, `externalTrafficPolicy: Local`, and `watchNamespace: "chatapp"`. These repository commits do not by themselves change the running cluster. Live Helm values, Services, Ingresses, controller health, application routes, and AWS Security Group rules must be inspected and verified during the next implementation step.
+
+
+---
+
+## 21. Argo CD GitOps Application and custom Ingress health assessment (2026-12-26)
+
+### Argo CD Application
+
+- Argo CD version: `v3.6.7`, namespace: `argocd`.
+- Application: `chatapp`, namespace: `argocd`.
+- Application manifest: `argocd/chatapp-application.yaml`.
+- Source: `Abusufiyan01/chatapp-gitops`, branch `main`, path `.`.
+- The Application uses recursive directory rendering with an explicit include allow-list for backend YAML, frontend YAML, MongoDB Deployment/Service, and ChatApp Ingress YAML.
+- It excludes Secrets, namespace, MongoDB PV/PVC/StorageClass, Argo CD resources, and F5 Helm values/chart files.
+- Sync policy is manual; automated sync/self-heal are disabled; `Prune=false`.
+- User created the Application after a successful server-side dry run, reviewed resource diffs, and manually synced it.
+- Latest verified Application status: `Synced` and `Healthy`.
+
+### Custom health configuration in the live cluster
+
+The user created a local backup on the control-plane:
+```bash
+kubectl get cm argocd-cm -n argocd -o yaml > argocd-cm-backup.yaml
+```
+Backup path: `~/chatapp-gitops/argocd-cm-backup.yaml`. File was verified as approximately 4.0K.
+
+The live ConfigMap `argocd-cm` in namespace `argocd` now contains this additional data key:
+```yaml
+resource.customizations: |
+  networking.k8s.io/Ingress:
+    health.lua: |
+      hs = {}
+      local annotations = obj.metadata.annotations or {}
+      local ingress_class = obj.spec.ingressClassName or ""
+      local merge_type = annotations["nginx.org/mergeable-ingress-type"] or ""
+
+      if ingress_class == "chatapp-nginx" and
+         (merge_type == "master" or merge_type == "minion") then
+        hs.status = "Healthy"
+        hs.message = "Accepted F5 NGINX mergeable Ingress configuration"
+      else
+        hs.status = "Progressing"
+        hs.message = "Waiting for expected F5 NGINX Ingress configuration"
+      end
+
+      return hs
+```
+
+### Why it was added
+
+Both ChatApp Ingress objects had `status.loadBalancer: {}`, while F5's controller emitted normal `AddedOrUpdated` events for the master and minion and its Pod was Running. The default Argo CD Ingress health assessment therefore showed Progressing even though F5 had accepted/configured the resources.
+
+**Interpretation caveat:** The Lua check evaluates the expected IngressClass and mergeable-ingress annotation values. It does not independently inspect controller events or F5's runtime configuration. The separate `AddedOrUpdated` events are the evidence of F5 acceptance at the time of verification. Do not describe the Lua check alone as proof of live routing.
+
+### Operational notes
+
+- This is currently a **manual live-cluster configuration**. It is not included in the ChatApp Application allow-list and is not yet represented by a dedicated declarative Argo CD configuration manifest.
+- Do not add the full live `argocd-cm` ConfigMap to the ChatApp Application. If managing it declaratively later, design a separate Argo CD platform/configuration ownership approach and preserve all existing ConfigMap keys.
+- The backup file is in the control-plane GitOps working directory. It was not confirmed as committed; keep it out of Git unless intentionally reviewed. It contains cluster configuration metadata and should be handled as an operational backup.
+- No F5 Helm values, Ingress routing, ChatApp workload, Service, or MongoDB resources were changed during this health customization.
