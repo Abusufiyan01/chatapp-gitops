@@ -1863,3 +1863,41 @@ All commands below were run on the Kubernetes control-plane EC2 unless otherwise
 ### Guidance to Claude about this architecture decision
 
 Do not suggest removing F5 or returning to direct frontend NodePort unless the user explicitly reopens the decision. The user has deliberately chosen F5 Ingress for ChatApp and a separate NodePort for Argo CD after comparing both designs. Avoid redoing the already completed Helm installation/upgrade or asking the user to recreate existing YAML. Continue from the verified state above, one checkpoint at a time, and explain commands when first introduced.
+
+
+## 2026-12-26 — First Argo CD Application manifest prepared
+
+The user successfully authenticated to the Argo CD v3.6.7 UI at `https://13.233.165.112:30444/argocd/`. The Applications page showed no applications, as no Application CR existed yet. The user also supplied a screenshot of the public ChatApp at `http://mychatapp.mywire.org:30080` showing the chat interface and an existing conversation. This verifies frontend reachability, not a complete API/WebSocket regression test.
+
+### GitHub change
+
+Created `argocd/chatapp-application.yaml` in GitHub main.
+- Commit: `85cbd5d41b333c4f9f00eb212ae25cb31dc0a25c`
+- Blob SHA verified by re-fetch: `040ffb26f517bfb974f3c669aab23a414825a0f7`
+- Application: `chatapp`, namespace `argocd`, project `default`.
+- Source: `https://github.com/Abusufiyan01/chatapp-gitops.git`, revision `main`, path `.`.
+- Renderer: directory, recursive, explicit include allow-list:
+  `{backend/*.yaml,frontend/*.yaml,mongodb/deployment.yaml,mongodb/service.yaml,ingress/*.yaml}`
+- Destination: `https://kubernetes.default.svc`, namespace `chatapp`.
+- Manual sync only; no automated sync and no self-heal. Sync option `Prune=false`.
+
+The allow-list selects backend ConfigMap/Deployment/Service, frontend Deployment/Service, MongoDB Deployment/Service, and ChatApp F5 master/minion Ingress. It intentionally excludes all Secrets and example env files, Namespace, MongoDB PV/PVC/StorageClass, Argo CD's own resources, F5 Helm values/chart archive, and unrelated files. This prevents initial adoption from taking over or pruning persistent-storage resources and manually managed credentials. The explicit directory include/recurse behavior is supported by the official Argo CD directory documentation.
+
+### Current status — GitHub only, not live
+
+The Application manifest was re-fetched and verified in GitHub. It has NOT yet been pulled onto control-plane or applied. Do not claim an Argo CD Application exists in-cluster or that Argo CD has reconciled ChatApp. Next: pull latest main on Windows and control-plane; inspect the file; run server-side dry-run; apply the Application CR; inspect generated resource list and diff. Do not sync until the user reviews the diff. Keep manual sync, pruning disabled, and self-heal disabled during initial adoption.
+
+Control-plane checkpoint after pulling:
+```bash
+cd ~/chatapp-gitops
+git pull --ff-only origin main
+git status
+cat argocd/chatapp-application.yaml
+kubectl apply --dry-run=server -f argocd/chatapp-application.yaml
+```
+If dry-run succeeds, apply separately:
+```bash
+kubectl apply -f argocd/chatapp-application.yaml
+kubectl get application -n argocd chatapp
+```
+Do not combine creation and Sync into one step.
