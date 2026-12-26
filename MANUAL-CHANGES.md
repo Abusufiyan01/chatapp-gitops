@@ -429,3 +429,31 @@ The frontend's Nginx process inside the frontend container continues to proxy AP
 - [ ] Confirm no F5 controller Pods, Services, IngressClass, or Helm release remain.
 
 **Important:** GitHub manifest/document changes are complete, but they do not modify the running Kubernetes cluster or AWS Security Group. The live cutover remains pending. Do not uninstall F5 until the updated GitOps repository has been pulled and the current live state recorded.
+
+
+## 20. Current architecture correction — ChatApp-only F5 NGINX Ingress (2026-12-26)
+
+This section supersedes the direct-NodePort target described in Section 19. Section 19 is retained as historical decision context.
+
+### ChatApp public entry and path routing
+
+- F5 NGINX Ingress Controller remains installed via Helm release `nginx-ingress`, namespace `nginx-ingress`, chart `oci://ghcr.io/nginx/charts/nginx-ingress`, version `2.9.2`, controller version `5.8.2`.
+- Controller HTTP NodePort: TCP `30080`; public URL: `http://mychatapp.mywire.org:30080`.
+- The frontend Service `chatapp-frontend` is ClusterIP on port 80.
+- The backend Service `chatapp-backend` is ClusterIP on port 5001.
+- F5 Mergeable Ingress resources in namespace `chatapp`:
+  - Master `chatapp-master` owns host `mychatapp.mywire.org`.
+  - Minion `chatapp-ingress` routes `/` to `chatapp-frontend:80`, `/api` to `chatapp-backend:5001`, and `/socket.io` to `chatapp-backend:5001`.
+  - Minion retains the WebSocket service annotation and 3600-second proxy read/send timeouts for Socket.IO.
+- Controller watch namespace is narrowed to `chatapp`; Argo CD is deliberately excluded.
+
+### Argo CD remains independent
+
+- Argo CD is not exposed through Ingress and has no Argo CD Ingress minion.
+- Service `argocd-server-nodeport` in namespace `argocd` uses NodePort TCP `30444`.
+- Intended URL: `https://<WORKER-PUBLIC-IP>:30444/argocd/`; verify actual TLS/certificate behavior before describing it as trusted HTTPS.
+- AWS SG TCP 30444 should be restricted to the administrator's current public IPv4 `/32`. ChatApp's TCP 30080 remains public for the demo.
+
+### GitOps state versus live state
+
+The GitOps repository has been restored to this target architecture: frontend ClusterIP, ChatApp master/minion Ingress manifests, and F5 Helm values with HTTP NodePort 30080, HTTPS NodePort 30443, `externalTrafficPolicy: Local`, and `watchNamespace: "chatapp"`. These repository commits do not by themselves change the running cluster. Live Helm values, Services, Ingresses, controller health, application routes, and AWS Security Group rules must be inspected and verified during the next implementation step.
