@@ -244,3 +244,34 @@ Required controlled sequence on the control-plane after the user pulls the lates
 8. Test Argo CD direct access, confirm its TLS/certificate behavior, and verify the old shared path on TCP `30080` no longer exposes Argo CD.
 
 Do not claim the direct NodePort architecture is live until the cutover and browser/API/WebSocket checks succeed. No Kubernetes resources have been changed by these GitHub-only edits.
+
+
+## 9. Architecture decision update — ChatApp-only F5 NGINX Ingress (2026-12-26)
+
+This decision supersedes the direct-NodePort architecture described in earlier historical sections above.
+
+### Selected target
+
+- Retain the F5 NGINX Ingress Controller (Helm release `nginx-ingress`, namespace `nginx-ingress`, chart version `2.9.2`, controller version `5.8.2`).
+- Use the controller's HTTP NodePort TCP `30080` as the single public entry point for ChatApp.
+- Keep the ChatApp frontend and backend Services as ClusterIP.
+- Use the ChatApp master/minion Ingress pair for path-based routing on host `mychatapp.mywire.org`:
+  - `/` → `chatapp-frontend:80`
+  - `/api` → `chatapp-backend:5001`
+  - `/socket.io` → `chatapp-backend:5001`
+- Preserve F5 NGINX WebSocket support and 3600-second proxy read/send timeouts for Socket.IO.
+- Argo CD is not routed through Ingress. It remains exposed by `argocd-server-nodeport` on NodePort TCP `30444`, with the AWS Security Group rule intended to be restricted to the administrator's current public IPv4 `/32`.
+- The F5 controller's `watchNamespace` is narrowed to `chatapp`; it does not need to watch `argocd`.
+
+### GitOps repository changes pushed
+
+- Restored `ingress/chatapp-master.yaml`.
+- Restored `ingress/chatapp-ingress.yaml` with the three requested routes and WebSocket/time-out annotations.
+- Restored `nginx-ingress/values.yaml` with HTTP NodePort `30080`, HTTPS NodePort `30443`, `externalTrafficPolicy: Local`, and `watchNamespace: "chatapp"`.
+- Changed `frontend/service.yaml` back to ClusterIP.
+- Kept `argocd/argocd-nodeport.yaml` on NodePort `30444`; no Argo CD Ingress manifest was restored.
+- Updated the README to describe this selected architecture.
+
+### Live-cluster status
+
+These are GitHub manifest/document changes only. They do not install/upgrade the Helm release, apply Ingress resources, or alter AWS Security Groups. The live cluster must be inspected before applying changes. In particular, check whether the F5 release/controller still exists and whether the frontend Service is currently NodePort or ClusterIP. Apply the Helm values and ChatApp Ingress resources as needed, then verify all three paths and Socket.IO WebSocket upgrade. Verify Argo CD direct NodePort separately; do not route it through the ChatApp Ingress.
