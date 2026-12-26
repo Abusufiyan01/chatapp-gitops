@@ -1901,3 +1901,113 @@ kubectl apply -f argocd/chatapp-application.yaml
 kubectl get application -n argocd chatapp
 ```
 Do not combine creation and Sync into one step.
+
+
+---
+
+## 2026-12-26 — Argo CD Application synced and custom F5 Ingress health assessment
+
+This is the latest verified Argo CD milestone. It supersedes earlier statements in this handoff that the Application was only prepared, not applied, and that GitOps reconciliation remained pending.
+
+### Argo CD Application live state
+
+- Argo CD version: `v3.6.7`, namespace: `argocd`.
+- Application: `chatapp`, namespace: `argocd`.
+- The user pulled the GitOps repository, inspected the Application manifest, ran a server-side dry run successfully, and applied `argocd/chatapp-application.yaml`.
+- Server-side dry run result: `application.argoproj.io/chatapp created (server dry run)`.
+- Live apply result: `application.argoproj.io/chatapp created`.
+- Application source is `https://github.com/Abusufiyan01/chatapp-gitops.git`, branch `main`, path `.`, with recursive directory rendering and an explicit include allow-list.
+- Included resources: backend ConfigMap/Deployment/Service; frontend Deployment/Service; MongoDB Deployment/Service; ChatApp F5 master/minion Ingress.
+- Excluded resources: Secrets and example env files, namespace, MongoDB PV/PVC/StorageClass, Argo CD resources, and F5 Helm values/chart files.
+- Sync policy remains manual; automated sync and self-heal are not enabled; `Prune=false`.
+
+### Resource diff review and sync
+
+- The user reviewed the Argo CD diffs for the managed resources.
+- The reviewed differences were Argo CD tracking annotations; the user confirmed the resource specifications matched the live configuration.
+- The user manually synchronized the Application and reported that sync completed successfully.
+- Verified command output:
+  ```text
+  NAME      SYNC STATUS   HEALTH STATUS
+  chatapp   Synced        Progressing
+  ```
+- At that point, Sync was successful but health was still Progressing because Argo CD's built-in Ingress health assessment waited for a LoadBalancer address.
+
+### F5 Ingress acceptance evidence
+
+The user ran `kubectl describe ingress` for both resources in namespace `chatapp`.
+
+- `chatapp-master`: F5 event reason `AddedOrUpdated`, message `Configuration for chatapp/chatapp-master was added or updated`.
+- `chatapp-ingress`: F5 event reason `AddedOrUpdated`, message `Configuration for chatapp/chatapp-ingress was added or updated`.
+- Both resources use IngressClass `chatapp-nginx`.
+- Master annotation: `nginx.org/mergeable-ingress-type: master`.
+- Minion annotation: `nginx.org/mergeable-ingress-type: minion`.
+- Minion routes: `/api` and `/socket.io` to `chatapp-backend:5001`; `/` to `chatapp-frontend:80`.
+- Minion includes WebSocket service `chatapp-backend` and 3600-second proxy read/send timeouts.
+- F5 controller Pod `nginx-ingress-controller-8447f6cc77-bhbj6` was `1/1 Running`.
+- No rejection or warning events appeared in the supplied `kubectl describe` output; the displayed controller events were normal `AddedOrUpdated` events.
+
+Both Ingress resources had:
+```yaml
+status:
+  loadBalancer: {}
+```
+This is consistent with the F5 NodePort architecture: the controller accepted/configured the Ingresses, but the standard Ingress LoadBalancer address field remained empty. The empty status field explains why Argo CD's default Ingress health assessment did not report Healthy; it did not demonstrate an application routing failure.
+
+### Custom Argo CD health assessment
+
+The user backed up the live ConfigMap on the control-plane:
+```bash
+kubectl get cm argocd-cm -n argocd -o yaml > argocd-cm-backup.yaml
+```
+The backup was verified at `~/chatapp-gitops/argocd-cm-backup.yaml` (4.0K).
+
+The user then edited the live `argocd-cm` ConfigMap and added the following `data` entry, preserving existing configuration:
+```yaml
+resource.customizations: |
+  networking.k8s.io/Ingress:
+    health.lua: |
+      hs = {}
+      local annotations = obj.metadata.annotations or {}
+      local ingress_class = obj.spec.ingressClassName or ""
+      local merge_type = annotations["nginx.org/mergeable-ingress-type"] or ""
+
+      if ingress_class == "chatapp-nginx" and
+         (merge_type == "master" or merge_type == "minion") then
+        hs.status = "Healthy"
+        hs.message = "Accepted F5 NGINX mergeable Ingress configuration"
+      else
+        hs.status = "Progressing"
+        hs.message = "Waiting for expected F5 NGINX Ingress configuration"
+      end
+
+      return hs
+```
+
+Important interpretation:
+- This Lua customization checks the expected Ingress class and F5 mergeable-ingress annotation.
+- It does **not** independently query F5 controller runtime state or prove that F5 accepted a resource.
+- F5 acceptance was verified separately using the normal `AddedOrUpdated` Kubernetes Events described above.
+- The custom health check applies to `networking.k8s.io/Ingress` resources generally, but only returns Healthy for the expected `chatapp-nginx` class and master/minion annotation values. Other Ingresses remain Progressing under this customization.
+- The customization was applied directly to the live `argocd-cm` ConfigMap. It has not yet been committed to the GitOps repository or otherwise made declarative. The local backup file is also not a GitOps manifest and should not be committed unless deliberately converted into a reviewed Argo CD configuration-management approach.
+
+After verifying the ConfigMap, the user ran:
+```bash
+kubectl annotate application chatapp -n argocd argocd.argoproj.io/refresh=hard --overwrite
+kubectl get application chatapp -n argocd
+```
+Final verified output:
+```text
+NAME      SYNC STATUS   HEALTH STATUS
+chatapp   Synced        Healthy
+```
+
+### Current verified milestone and remaining caveats
+
+- Argo CD Application `chatapp`: **Synced / Healthy**.
+- F5 controller remains running and both ChatApp Ingresses have normal `AddedOrUpdated` events.
+- No F5 routing, ChatApp Deployment, Service, or MongoDB resources were changed during the custom health assessment work.
+- The custom health ConfigMap change is a live manual change and is not yet represented in Git. Decide later whether to manage Argo CD configuration declaratively; do not casually add the entire live `argocd-cm` ConfigMap to the ChatApp Application.
+- The backup `argocd-cm-backup.yaml` is local on the control-plane under `~/chatapp-gitops`; do not assume it is tracked by Git.
+- The Application being Healthy means Argo CD's configured health assessment considers its managed resources healthy. It is not a substitute for an end-to-end public browser/API/Socket.IO test.
+- Continue with the next project phase only after reviewing the current repository and cluster state. Do not make project changes without the user's explicit instruction. The user performs hands-on project operations; assistant should guide and explain unless directly asked to make a change.
