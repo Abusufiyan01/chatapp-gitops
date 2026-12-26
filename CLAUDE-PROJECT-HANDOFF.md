@@ -1524,3 +1524,82 @@ These are verified from curl HEAD responses on the control-plane. The Argo CD pa
 5. Write `argocd/application.yaml` with narrow source selection, correct destination, manual sync, `prune: false`, and no self-heal.
 6. Apply the Application and inspect its diff/OutOfSync causes before any sync. Explain API defaults and server-populated fields only when supported by the actual diff.
 7. Keep documentation current after each verified step; never mark pending tasks complete prematurely.
+
+---
+
+# Authoritative update — 2026-12-26: Documentation boundaries and administrative access policy
+
+This section records the user's latest explicit decisions. Where older sections in this handoff describe private-only Argo CD access, SSH tunnels, or a different administrative access plan, **this 2026-12-26 decision supersedes those earlier plans**. Preserve the historical record, but use this section as the current intended policy.
+
+## A. Confirmed administrative access policy
+
+The user has made a final project decision for the current learning/demo environment:
+
+| Service | Normal project work (about 3–4 hours/day while EC2 is running) | Interview/demo |
+|---|---|---|
+| ChatApp | Publicly accessible | Publicly accessible |
+| Jenkins | Open to everyone at the network/security-group level | Restrict inbound web access to the user's current public IP with a `/32` source |
+| SonarQube | Open to everyone at the network/security-group level | Restrict inbound web access to the user's current public IP with a `/32` source |
+| Argo CD | Open to everyone at the network/security-group level | Restrict inbound web access to the user's current public IP with a `/32` source |
+
+Additional context and constraints:
+- The user connects through a mobile hotspot and their public IP changes frequently. A permanent IP allowlist is therefore inconvenient during normal learning sessions.
+- The user expects to update AWS Security Group inbound source CIDRs when preparing for an interview. They believe the change can be made quickly; do not promise an exact one-minute completion time.
+- The relevant EC2 instances are normally started for approximately 3–4 hours of project work per day and stopped for the remaining time to control cost. This reduces the period of exposure but does **not** make a publicly reachable administrative service safe while the instance is running.
+- The user explicitly accepts the risk trade-off for this temporary learning environment and has chosen this policy. Do not repeatedly reopen the decision or silently replace it with SSH-tunnel-only/private-only access.
+- Keep authentication enabled and credentials strong. Do not disable login authentication. Prefer HTTPS for browser access; however, do not claim HTTPS is configured until certificates, listener configuration, and browser access have actually been verified.
+- Public access to Jenkins, SonarQube, and Argo CD is the user's chosen temporary lab policy, **not a production security recommendation**. Explain this distinction accurately in interview preparation. For production, recommend private access or tightly controlled identity/network access, TLS, least privilege, and hardened management endpoints.
+- Never put passwords, tokens, private keys, certificate private keys, or Kubernetes Secret values in either repository's Markdown files.
+
+## B. Implementation state must be verified separately
+
+This is a policy decision, not evidence that the network configuration has already been changed.
+
+At the time of this update:
+- Do not assume Argo CD's public Ingress was removed. Earlier project notes say the public F5 NGINX Mergeable Ingress route `/argocd/` was present and verified over the shared HTTP NodePort. Check the live Kubernetes Ingress, controller configuration, and external route before making changes.
+- Do not assume Jenkins or SonarQube public access rules, Docker host bindings, URLs, or TLS configuration. Their access audit was still pending verification in the recorded notes.
+- Do not remove the Argo CD Ingress or build an SSH-tunnel-only replacement based on the superseded private-only plan. First inspect the current live and Git state, then implement the user's chosen public-access policy deliberately.
+- Keep the public ChatApp route working while adjusting administrative routes. Do not close a shared NodePort if that would also interrupt ChatApp.
+- When preparing for an interview, identify the actual current public IP from the user's active connection and apply it as a single-host CIDR (`x.x.x.x/32`) to the relevant administrative web-port rules. Verify each service from the user's browser after the change. Do not record their personal public IP in public documentation.
+- After the interview, the user may restore the normal working policy. Recommend limiting public exposure to the actual working window and stopping the EC2 instances when finished, as the user already intends.
+
+## C. Public documentation versus internal Claude/learning notes — keep them distinct
+
+The two GitHub repositories are public portfolio material intended for recruiters and interviewers. Their Markdown files must be accurate, professional, concise, and useful to someone evaluating the project. Do not turn public READMEs into personal learning diaries or Claude prompts.
+
+Maintain these separate responsibilities:
+
+### Application repository — `Abusufiyan01/full-stack_chatApp`
+Public-facing documentation should explain the application and the DevOps implementation that belongs to this repository:
+- Application purpose, architecture, and technologies.
+- Dockerfiles, Docker Compose, Nginx frontend proxy, and local run instructions.
+- Jenkins CI pipeline, SonarQube analysis/Quality Gate, Trivy scanning, and image publishing, to the extent verified.
+- Configuration examples, safe setup instructions, known application/deployment limitations, and links to the GitOps repository.
+- Do not duplicate the full Kubernetes deployment manual or detailed AWS/Kubernetes operational diary here. Link to the GitOps repository for deployment manifests and cluster-specific material.
+
+### GitOps repository — `Abusufiyan01/chatapp-gitops`
+Public-facing documentation should explain Kubernetes deployment and operations:
+- Kubernetes architecture and workload responsibilities.
+- Namespace, Deployments, Services, ConfigMaps, Secret examples (never real values), MongoDB persistence, F5 NGINX Ingress, and Argo CD/GitOps design as they are actually implemented.
+- Deployment prerequisites, safe deployment/verification steps, storage and backup limitations, and links back to the application/CI repository.
+- Keep the GitOps README focused on using and understanding this repository. Do not duplicate the application repository's full Docker/Compose/Jenkins tutorial.
+- Keep `PROJECT-STATUS.md` as a concise, factual milestone/roadmap summary if it remains useful to public readers.
+- Treat `MANUAL-CHANGES.md` as an infrastructure/Terraform-reconciliation record. Keep it factual and avoid personal instructions, secrets, personal IP addresses, or unnecessary private operational details. Review whether it should remain public or be retired after Terraform and the final infrastructure audit.
+
+### Claude-only continuity file
+- `CLAUDE-PROJECT-HANDOFF.md` is an internal continuity/working document for Claude and the user's learning process. It is **not intended as a public portfolio document** and should not be linked from public-facing READMEs or presented as project documentation to interviewers.
+- It may contain detailed learning preferences, chronological troubleshooting context, temporary decisions, and pending work that do not belong in the public project narrative.
+- Keep it updated while the project is in progress so future Claude sessions can continue without making the user repeat context.
+- Once the project is genuinely complete and the final public documentation has been reviewed, the user intends to remove the internal Markdown files created primarily for their own/Claude's understanding. At final cleanup, review and propose removal of `CLAUDE-PROJECT-HANDOFF.md` and other clearly internal-only learning/working notes. Do not delete them early.
+- Do **not** indiscriminately delete every Markdown file. Preserve useful public documentation such as the application `README.md`, GitOps `README.md`, and any concise public project overview/status document that adds genuine portfolio value. Decide the fate of `MANUAL-CHANGES.md` at the final audit based on whether its infrastructure record is still needed.
+- Before final cleanup, move any durable, verified architecture facts and useful operational instructions into the appropriate public README/runbook, remove private/personal details, verify links, and only then remove internal-only files with the user's agreed final cleanup step.
+
+## D. Documentation workflow for future changes
+
+1. Decide which repository owns the information before editing a Markdown file.
+2. Update the application repository only for application/CI/containerization topics; update the GitOps repository only for Kubernetes/GitOps/infrastructure deployment topics.
+3. Keep cross-repository descriptions consistent, but use concise summaries and links rather than copying the same long explanation into both repositories.
+4. Keep Claude-only continuity notes separate from public documentation. Never copy personal learning preferences or internal prompts into public README files.
+5. Clearly label a design as planned, selected, implemented, or verified. A selected policy is not proof of implementation.
+6. Fetch the latest file content and blob SHA before using the GitHub integration to update a file. Confirm the resulting commit, then remind the user to synchronize their Windows checkout. Never force-push or overwrite unrelated changes.
+
