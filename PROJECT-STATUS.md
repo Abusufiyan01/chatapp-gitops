@@ -1,6 +1,6 @@
 # ChatApp DevOps Project Status and Engineering Audit
 
-**Last updated:** 2026-12-25  
+**Last updated:** 2026-12-26  
 **Purpose:** Record the project roadmap, implemented work, verified outcomes, troubleshooting history, deliberate scope exclusions, and remaining work.
 
 This status reflects repository and live-cluster evidence available through 2026-12-24. “Complete” means implemented and verified for this learning environment; it does not imply production-grade resilience or high availability.
@@ -26,7 +26,7 @@ The design prioritizes zero/additional-low-cost infrastructure. It avoids EKS, a
 | 5 | AWS EC2 infrastructure and kubeadm Kubernetes cluster | Complete for the current manually provisioned cluster |
 | 6 | MongoDB Kubernetes deployment and persistent storage | Deployed and verified; backup/restore remains outstanding |
 | 7 | Backend and frontend Kubernetes deployment | Deployed; application API and user workflows tested |
-| 8 | F5 NGINX Ingress, Dynu DNS/DDNS, and external application access | Complete and verified on 2026-12-24 |
+| 8 | Direct NodePort access, Dynu DNS/DDNS, and external application access | Selected; GitOps manifest updated, live cutover pending |
 | 9 | Argo CD installation and private access setup | Installed; private access decision made; GitOps Application not yet created |
 | 10 | Jenkins-to-GitOps image promotion and automated deployment flow | Pending; implement after initial Argo CD reconciliation |
 | 11 | Prometheus and Grafana monitoring | Pending (Metrics Server is installed; it is not a replacement) |
@@ -73,7 +73,7 @@ Current manifest image tags:
 
 The backend connects to MongoDB through Service DNS `mongo:27017`. The frontend's Nginx configuration routes API and Socket.IO requests to the backend Service. The backend readiness probe checks that the database is connected.
 
-### 3.5 Ingress and external access — verified 2026-12-24
+### 3.5 Previous Ingress architecture — historical (verified 2026-12-24)
 
 F5 NGINX Ingress Controller is installed using Helm (release `nginx-ingress`, namespace `nginx-ingress`, chart `oci://ghcr.io/nginx/charts/nginx-ingress`, chart version `2.9.2`, controller version `5.8.2`). The application workloads remain native Kubernetes YAML; Helm is used for this third-party controller.
 
@@ -201,3 +201,46 @@ The project should only be called complete after:
 3. Create a narrowly scoped Argo CD Application with safe manual sync settings and inspect the diff.
 4. Then implement Jenkins-to-GitOps image promotion and Argo CD reconciliation.
 5. Monitoring, Kubernetes feature demonstrations, hardening, Terraform, and final audit follow the agreed roadmap.
+
+
+## 9. Architecture decision — remove F5 NGINX and use direct NodePort Services (2026-12-26)
+
+The user selected a simpler direct-NodePort architecture instead of retaining F5 NGINX Ingress. This supersedes the earlier plan to keep F5 as the public entry point. The prior F5 deployment and Ingress routing are historical project work and are not the target architecture.
+
+### Target architecture
+
+| Component | Kubernetes Service | Exposure |
+|---|---|---|
+| ChatApp frontend | `chatapp-frontend` | NodePort TCP `30080` |
+| ChatApp backend | `chatapp-backend` | ClusterIP TCP `5001` |
+| MongoDB | `mongo` | ClusterIP TCP `27017` |
+| Argo CD | `argocd-server-nodeport` | NodePort TCP `30444`, AWS Security Group source restricted to administrator's current public IP `/32` |
+
+- ChatApp public demo URL remains `http://mychatapp.mywire.org:30080`; Dynu continues to point the hostname to the worker's current public IPv4 address.
+- The frontend container's own Nginx configuration continues to proxy `/api` and `/socket.io` internally to `chatapp-backend:5001`. This is application-level reverse proxying inside the frontend container, not a Kubernetes Ingress controller.
+- Argo CD retains its separate NodePort Service and existing `/argocd` base path configuration. Its NodePort must not be opened to `0.0.0.0/0`.
+- The AWS security group must continue to allow TCP `30080` for the public ChatApp demo. TCP `30444` is to be allowed only from the administrator's current public IP `/32`.
+
+### GitHub changes completed directly
+
+- Updated `frontend/service.yaml`: Service type is now `NodePort`, with `nodePort: 30080`.
+- Deleted `ingress/chatapp-master.yaml` and `ingress/chatapp-ingress.yaml`.
+- Deleted `nginx-ingress/values.yaml`; no F5 Helm values are needed in the target design.
+- Kept `argocd/argocd-nodeport.yaml` exposing Argo CD at NodePort `30444`.
+- Updated the GitOps README to describe direct NodePort access.
+
+### Live-cluster cutover — not yet performed or verified
+
+The GitHub manifest changes do not themselves alter the running cluster. The F5 controller currently owns NodePort `30080`; it must be removed before the frontend NodePort Service can claim that same port.
+
+Required controlled sequence on the control-plane after the user pulls the latest `main`:
+1. Confirm the frontend Service is still ClusterIP and the F5 controller currently owns TCP `30080`; record current app health and endpoints.
+2. Apply the updated `frontend/service.yaml` only after freeing NodePort `30080` (the exact order must avoid a NodePort collision; uninstalling F5 releases its Service port).
+3. Remove the live ChatApp Ingress resources and uninstall the F5 Helm release `nginx-ingress` from namespace `nginx-ingress`; verify the namespace/controller resources are gone.
+4. Verify `chatapp-frontend` Service is NodePort `80:30080`, endpoints include both frontend Pods, and the app responds at the public hostname.
+5. Verify API and Socket.IO still work through the frontend container's Nginx proxy.
+6. Apply/verify the existing Argo CD NodePort Service `argocd-server-nodeport` on TCP `30444`; remove any live Argo CD Ingress left from the former shared-port design.
+7. Restrict AWS Security Group TCP `30444` to the administrator's current public IP `/32`, while retaining public TCP `30080` for ChatApp.
+8. Test Argo CD direct access, confirm its TLS/certificate behavior, and verify the old shared path on TCP `30080` no longer exposes Argo CD.
+
+Do not claim the direct NodePort architecture is live until the cutover and browser/API/WebSocket checks succeed. No Kubernetes resources have been changed by these GitHub-only edits.
