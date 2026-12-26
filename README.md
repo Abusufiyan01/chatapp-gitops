@@ -13,7 +13,7 @@ The manifests currently cover:
 - The `chatapp` namespace.
 - MongoDB with authentication and node-local persistent storage.
 - The backend ConfigMap, Deployment, and ClusterIP Service.
-- The frontend Deployment with two replicas and its ClusterIP Service.
+- The frontend Deployment with two replicas and a NodePort Service exposing TCP `30080`.
 - Kubernetes Secret setup instructions and placeholder environment templates.
 
 ## Repository structure
@@ -147,7 +147,15 @@ kubectl rollout status deployment/chatapp-frontend -n chatapp
 kubectl get pods,service,endpoints -n chatapp -o wide
 ```
 
-The frontend Deployment uses two replicas, the commit-based image tag `cf77b5f`, and `imagePullPolicy: IfNotPresent`. The frontend Service is a ClusterIP Service on TCP port `80`.
+The frontend Deployment uses two replicas, the commit-based image tag `cf77b5f`, and `imagePullPolicy: IfNotPresent`. The frontend Service is a NodePort Service: Service port `80` is exposed on each node at TCP `30080`.
+
+## External access
+
+The public demo hostname is `mychatapp.mywire.org` and points to the worker's current public IPv4 address through Dynu Dynamic DNS. With TCP `30080` allowed to the worker in the AWS security group, access the application at:
+
+`http://mychatapp.mywire.org:30080`
+
+This design uses the frontend Service's NodePort directly. It does not require an Ingress controller, IngressClass, or Ingress resources. The demo is HTTP-only; do not use real or sensitive credentials on this endpoint. The Argo CD UI uses a separate NodePort Service on TCP `30444`, which must be restricted in the AWS security group to the administrator's current public IP `/32`.
 
 ## Verification
 
@@ -174,7 +182,7 @@ The backend liveness probe checks the HTTP health endpoint. Its readiness probe 
 - The PV reclaim policy is `Retain`. This does not provide backup or disaster recovery.
 - The backend Deployment currently uses one replica. The application's Socket.IO in-memory state is not configured with a shared adapter, so do not scale replicas without addressing cross-replica socket state and session behaviour.
 - The backend image uses a commit-based tag and `imagePullPolicy: IfNotPresent`. Do not overwrite an existing commit tag; publish a new tag for each changed image.
-- ClusterIP Services are internal to the cluster. External access and ingress configuration are handled in a later phase.
+- The frontend is exposed directly through Kubernetes NodePort `30080`; the backend and MongoDB remain ClusterIP Services and are reachable internally.
 - Cloudinary-dependent image upload functionality requires separately configured Cloudinary credentials. No Cloudinary credentials are stored in this repository.
 
 ## Security
