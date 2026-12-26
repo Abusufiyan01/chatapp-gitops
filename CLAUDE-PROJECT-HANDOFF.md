@@ -1603,3 +1603,32 @@ Public-facing documentation should explain Kubernetes deployment and operations:
 5. Clearly label a design as planned, selected, implemented, or verified. A selected policy is not proof of implementation.
 6. Fetch the latest file content and blob SHA before using the GitHub integration to update a file. Confirm the resulting commit, then remind the user to synchronize their Windows checkout. Never force-push or overwrite unrelated changes.
 
+
+
+## Progress update — 2026-12-26: Dedicated Argo CD NodePort selected for Security Group IP restriction
+
+The user clarified that Argo CD should be restricted using an AWS Security Group source-IP rule, independently of the public ChatApp listener. The selected design uses a dedicated Kubernetes NodePort rather than an F5 path-based policy.
+
+### Design
+- ChatApp remains on the F5 NGINX NodePort TCP 30080, publicly reachable as before.
+- Argo CD receives a separate Service named `argocd-server-nodeport` in namespace `argocd`.
+- The new Service selects the existing Argo CD server Pods and maps Service port TCP 443 to targetPort 8080, with fixed NodePort TCP 30444.
+- Intended Argo CD access is directly through the worker EC2 public IP at `https://<WORKER-PUBLIC-IP>:30444/argocd/`. The existing Argo CD basehref/rootpath values remain `/argocd`.
+- AWS Security Group `k8s-nodes-sg` must allow TCP 30444 only from the user's current PC public IP as a single-host `/32`. Do not open 30444 to `0.0.0.0/0`.
+- Remove the old Argo CD F5 Ingress route so the public ChatApp listener on TCP 30080 cannot be used to bypass the dedicated Security Group rule.
+- Keep the existing ClusterIP Service `argocd-server` unchanged; the new NodePort Service is an additional frontend to the same Pods.
+- This is a lab/demo access design, not a production substitute for private networking, trusted TLS certificates, and hardened administrative access.
+
+### GitHub changes made directly
+- Added `argocd/argocd-nodeport.yaml` with the Service described above. Creation commit: `e0821d1fff18e16b5f0891fdad70dfef0aceb287`.
+- Deleted `argocd/argocd-ingress.yaml` from Git to remove the public /argocd route through shared NodePort 30080. Deletion commit: `c2b516a3db4f03e3041877743f7c8c1f303b94a0`.
+- Kept `argocd/argocd-cmd-params-cm.yaml`; it sets Argo CD basehref/rootpath to `/argocd`, which is still needed for the planned direct URL path.
+- The existing public F5 master Ingress remains for ChatApp. Do not remove it or close TCP 30080.
+
+### Not yet implemented or verified
+- The GitHub manifest changes have not yet been pulled/applied on the control-plane.
+- The live Kubernetes Argo CD Ingress may still exist until the deleted manifest is pulled and the live Ingress is explicitly deleted/verified.
+- The new NodePort Service has not yet been applied or tested.
+- AWS Security Group TCP 30444 has not yet been added. Obtain/confirm the user's current public IP at implementation time and add only that IP `/32`.
+- Verify direct HTTPS access, browser certificate behavior, and that public `http://mychatapp.mywire.org:30080/argocd/` no longer serves Argo CD.
+- Do not claim Argo CD is IP-restricted until the AWS rule and both positive/negative access tests are verified.
