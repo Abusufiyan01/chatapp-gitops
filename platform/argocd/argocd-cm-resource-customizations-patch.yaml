@@ -1,0 +1,19 @@
+data:
+  resource.customizations: |
+    networking.k8s.io/Ingress:
+      health.lua: |
+        hs = {}
+        local annotations = obj.metadata.annotations or {}
+        local ingress_class = obj.spec.ingressClassName or ""
+        local merge_type = annotations["nginx.org/mergeable-ingress-type"] or ""
+
+        if ingress_class == "chatapp-nginx" and
+           (merge_type == "master" or merge_type == "minion") then
+          hs.status = "Healthy"
+          hs.message = "Accepted F5 NGINX mergeable Ingress configuration"
+        else
+          hs.status = "Progressing"
+          hs.message = "Waiting for expected F5 NGINX Ingress configuration"
+        end
+
+        return hs
