@@ -6,3 +6,6 @@
 
 # Ignore secrets directories
 secrets/
+
+# Locally downloaded F5 NGINX Helm chart
+ingress-nginx/
