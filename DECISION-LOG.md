@@ -54,3 +54,13 @@
 - Argo CD through the ChatApp/F5 Ingress: not selected; Argo CD remains on its dedicated NodePort.
 - Prune demonstration: explicitly skipped; pruning stays disabled.
 - SSH-tunnel-only administration: proposed for security review, but not implemented or confirmed as the current access method.
+
+
+## Detailed historical snapshots
+
+The full pre-cleanup documents are preserved for reference and troubleshooting detail; they are archival snapshots, not current instructions:
+
+- [Previous complete handoff (2026-12-27)](history/CLAUDE-PROJECT-HANDOFF-2026-12-27.md)
+- [Previous project status and engineering audit (2026-12-27)](history/PROJECT-STATUS-2026-12-27.md)
+
+Use the concise root-level documents for current state. Consult the archives only when a historical command, investigation, or detailed explanation is needed.
