@@ -18,7 +18,7 @@ spec:
 
     spec:
       containers:
-      - image: abusufiyan70/chatapp-frontend:cf77b5f
+      - image: abusufiyan70/chatapp-frontend:8aa4631
         imagePullPolicy: IfNotPresent
         name: chatapp-frontend
 
