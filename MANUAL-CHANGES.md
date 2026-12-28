@@ -566,3 +566,36 @@ Both ChatApp Ingress objects had `status.loadBalancer: {}`, while F5's controlle
 - Automated sync and self-heal only apply to resources included in the Application's desired manifests; they do not mean every cluster resource is managed by this Application.
 - Continue to keep Secrets, MongoDB local storage resources, namespace setup, Argo CD platform configuration, and F5 Helm configuration outside this Application's existing include allow-list unless ownership is deliberately redesigned.
 - Do not describe the first added-only `manual-change` label test as a successful Self-Heal test. The successful evidence is the later modification of the Git-managed `gitops-test` label.
+
+
+## 14. Verified Jenkins-to-GitOps deployment milestone (2026-12-28)
+
+This section records the pipeline integration outcome. It does not replace the Jenkinsfile or Kubernetes manifests.
+
+### Jenkins pipeline behaviour
+
+After the application build and quality/security stages succeed, Jenkins:
+1. Builds backend and frontend Docker images.
+2. Pushes both images to Docker Hub.
+3. Checks out the GitOps repository using the configured Jenkins GitHub credential.
+4. Updates the backend and frontend Deployment image references to the source commit tag.
+5. Commits and pushes the manifest changes to GitOps `main`.
+
+The successful 2026-12-28 run used image tag `8aa4631` and produced GitOps commit `bb6cc7c`.
+
+### Deployment verification
+
+- Argo CD Application `chatapp` reported `Synced` and `Healthy`.
+- Backend Deployment image: `abusufiyan70/chatapp-backend:8aa4631`.
+- Frontend Deployment image: `abusufiyan70/chatapp-frontend:8aa4631`.
+- Deployment availability at final check: backend 1/1, frontend 2/2, MongoDB 1/1.
+- User confirmed the browser application, login, and chat worked.
+- MongoDB had 12 historical restarts at the final check despite being Ready; investigate separately.
+
+### Scope and caveats
+
+- This verifies the image-to-GitOps-to-Argo-CD deployment path.
+- Automatic Jenkins triggering from a source-code push is not yet verified.
+- The Trivy critical OS vulnerability gate passed; the library scan uses a non-blocking policy.
+- Do not record any credentials, tokens, or secret values in this document.
+- The project remains in progress; this milestone is not a project-completion statement.
