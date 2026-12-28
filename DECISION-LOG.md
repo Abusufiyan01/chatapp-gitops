@@ -64,3 +64,24 @@ The full pre-cleanup documents are preserved for reference and troubleshooting d
 - [Previous project status and engineering audit (2026-12-27)](history/PROJECT-STATUS-2026-12-27.md)
 
 Use the concise root-level documents for current state. Consult the archives only when a historical command, investigation, or detailed explanation is needed.
+
+
+## 2026-12-28 — Jenkins GitOps image promotion and live deployment verified
+
+- Jenkins `ChatApp-Pipeline` completed successfully with SonarQube Quality Gate `OK` and the configured Trivy critical OS vulnerability gate passing. Trivy library findings remain non-blocking under the current pipeline policy.
+- Jenkins built and pushed both Docker images using source commit tag `8aa4631`:
+  - `abusufiyan70/chatapp-backend:8aa4631`
+  - `abusufiyan70/chatapp-frontend:8aa4631`
+- The Jenkins `Update GitOps Repository` stage committed and pushed `bb6cc7c Update ChatApp images to 8aa4631` to GitOps `main`.
+- Argo CD Application `chatapp` was observed `Synced` and `Healthy`.
+- Kubernetes Deployment image references were queried and confirmed to use both `8aa4631` images. Final Deployment availability was backend 1/1, frontend 2/2, MongoDB 1/1.
+- Backend and both frontend Pods were Running and Ready with zero restarts at the final check. MongoDB was Ready but had 12 historical restarts; no root cause has been established.
+- The user confirmed the browser application worked, including login and chat.
+- This verifies Jenkins image publishing → GitOps commit/push → Argo CD reconciliation → Kubernetes rollout → functional application. It does not yet verify that a source repository push automatically triggers Jenkins.
+
+## 2026-12-28 — Project remains active; next milestones agreed
+
+- Documentation is being maintained as an interviewer-facing record of verified progress, not as a project completion report.
+- The project remains in progress while the user prepares a resume and continues development.
+- Next milestones: verify automatic Jenkins triggering from GitHub, complete a source-change end-to-end test, demonstrate Git-based rollback, add monitoring, implement Terraform carefully, investigate MongoDB historical restarts, test backup/restore, and complete reliability/security and interview preparation.
+- Do not describe the project as finished until the remaining work is completed and verified.
