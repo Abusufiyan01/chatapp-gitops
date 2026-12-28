@@ -1,85 +1,96 @@
 # ChatApp DevOps Project — Current Status
 
 **Last updated:** 2026-12-28  
-**Meaning of status:** “Verified” refers to evidence from the latest recorded checks in this project. Recheck live infrastructure before operational changes.
+**Overall status:** Active / in progress — not complete  
+**Evidence standard:** “Verified” means the user supplied successful command output or confirmed the functional test. Recheck live infrastructure before operational changes.
 
 ## Objective
 
-Demonstrate a practical DevOps workflow around an existing React/Vite + Express/Socket.IO + MongoDB application. Scope: Docker, Jenkins, SonarQube, Trivy, Kubernetes on AWS EC2, F5 NGINX Ingress, Argo CD GitOps, Terraform, and monitoring. The project prioritizes low additional cost and is not intended to claim production-grade HA.
+Demonstrate practical DevOps engineering around an existing React/Vite + Express/Socket.IO + MongoDB application. The portfolio scope includes Docker, Jenkins, SonarQube, Trivy, Docker Hub, Kubernetes on AWS EC2, F5 NGINX Ingress, Argo CD GitOps, and planned Terraform/monitoring. The project prioritizes low additional cost and does not claim production-grade high availability.
 
 ## Current status at a glance
 
 | Area | Current recorded state |
 |---|---|
-| Application repositories | Separate application and GitOps repositories |
-| Docker images | Built and published to Docker Hub |
-| Jenkins CI | Existing `ChatApp-Pipeline`; source checkout, SonarQube, Quality Gate, Trivy, build/push stages previously verified |
-| SonarQube | Quality Gate passed in previously recorded Build #43 |
-| Trivy | Critical OS vulnerability gate configured; other findings are reported according to pipeline policy |
-| AWS / Kubernetes | Two-node kubeadm cluster; both nodes last reported Ready on 2026-12-26 |
-| MongoDB | Deployed with authentication and 5Gi worker-local PV/PVC |
-| Backend / frontend | Deployed; backend one replica, frontend two replicas |
-| Public ChatApp | F5 NGINX Ingress through NodePort 30080 and Dynu hostname; HTTP-only |
-| Argo CD | v3.6.7; dedicated NodePort 30444 and `/argocd/` base path |
-| GitOps reconciliation | Application `chatapp` Synced/Healthy in last recorded checks; Auto-Sync and Self-Heal verified |
-| Pruning | Disabled and not tested, intentionally |
+| Application and GitOps repositories | Separate repositories |
+| Containerization | Backend and frontend Docker images built and published to Docker Hub |
+| Jenkins CI | Pipeline includes checkout, tool verification, SonarQube analysis/Quality Gate, Trivy scan, image build and push |
+| SonarQube | Quality Gate returned `OK` in the successful 2026-12-28 pipeline run |
+| Trivy | Critical OS vulnerability gate passed; library findings are reported under a non-blocking policy |
+| Jenkins → GitOps | Verified: Jenkins updated both image tags, committed and pushed GitOps changes |
+| Argo CD | Detected the GitOps revision; Application reported Synced and Healthy |
+| Kubernetes rollout | Backend 1/1, frontend 2/2, MongoDB 1/1 available at final check |
+| Runtime image verification | Backend and frontend Deployment image references both ended in `8aa4631` |
+| Functional test | User confirmed browser access, login, and chat were working |
+| Automatic source-push trigger | Not yet verified |
+| Rollback demonstration | Pending |
+| Monitoring | Metrics Server installed; Prometheus/Grafana or equivalent pending |
 | Terraform | Pending |
-| Prometheus / Grafana | Pending; Metrics Server is installed but is not a replacement |
-| Jenkins → GitOps automation | Next major implementation phase |
+| MongoDB backup/restore test | Pending |
+| Project completion | Not complete; further milestones planned |
+
+## Verified milestone — 2026-12-28: Jenkins to GitOps to Kubernetes
+
+The Jenkins `ChatApp-Pipeline` includes an `Update GitOps Repository` stage after successful Docker Hub image pushes.
+
+Verified pipeline outcome:
+- Jenkins result: `Finished: SUCCESS`.
+- SonarQube Quality Gate: `OK`.
+- Trivy critical OS vulnerability gate: passed. The library scan is configured with a non-blocking exit policy; do not claim all vulnerability findings are build-blocking.
+- Images pushed:
+  - `abusufiyan70/chatapp-backend:8aa4631`
+  - `abusufiyan70/chatapp-frontend:8aa4631`
+- GitOps commit created and pushed: `bb6cc7c Update ChatApp images to 8aa4631`.
+- Argo CD Application `chatapp`: `Synced`, `Healthy`.
+- Kubernetes Deployments: `chatapp-backend 1/1`, `chatapp-frontend 2/2`, `mongo 1/1` available.
+- Live image references were queried and confirmed as the `8aa4631` backend and frontend images.
+- Final pod check: backend and both frontend replicas were `1/1 Running` with zero restarts. MongoDB was `1/1 Running`, with 12 historical restarts; investigate those separately.
+- User confirmed the public application worked, including login and chat.
+
+This is evidence of a working image publication and GitOps deployment path. It is not yet evidence that a GitHub source push automatically starts Jenkins; webhook/trigger behaviour is a separate pending test.
 
 ## Current architecture
 
 - AWS region: `ap-south-1`.
 - Control plane: `k8s-control-plane`, private IP `172.31.41.228`.
 - Worker: `k8s-worker-1`, private IP `172.31.34.18`.
-- Kubernetes v1.37.4, containerd 2.2.2, Calico v3.33.1.
+- Kubernetes `v1.37.4`, containerd `2.2.2`, Calico `v3.33.1`.
 - Namespace `chatapp`.
 - MongoDB Service `mongo:27017`; 5Gi local PV/PVC pinned to the worker.
 - Backend Service `chatapp-backend:5001`, one replica.
 - Frontend Service `chatapp-frontend:80`, two replicas.
-- F5 NGINX Ingress Controller watches only `chatapp`. The ChatApp master/minion Ingress pair routes frontend, API and Socket.IO traffic.
+- F5 NGINX Ingress Controller watches only `chatapp`; master/minion Ingress routes frontend, API, and Socket.IO traffic.
 - Public demo: `http://mychatapp.mywire.org:30080` (HTTP-only).
-- Argo CD is not exposed through the ChatApp Ingress. It uses NodePort 30444 and the `/argocd/` base path. Do not assume a trusted TLS certificate or a currently valid worker public IP.
+- Argo CD `v3.6.7`, Application `chatapp` watches GitOps `main`, path `.`, recursive rendering with an explicit include allow-list.
 
-## CI and image references
+## Argo CD policy and verification
 
-The existing Jenkins pipeline has previously completed source checkout, SonarQube analysis/Quality Gate, image build, Trivy scanning, and Docker Hub publishing. Build #43's SonarQube Quality Gate passed. The project does not have evidence of an enforced 80% coverage result; do not claim that it does.
-
-Last documented image tags (recheck manifests before use):
-- `abusufiyan70/chatapp-backend:070dfff`
-- `abusufiyan70/chatapp-frontend:cf77b5f`
-
-The tags differ. The intended Jenkins integration should publish images tagged from the source commit (prefer a 12-character SHA), then update both corresponding GitOps Deployment image references. Do not overwrite an existing commit tag.
-
-## Argo CD verification
-
-Application `chatapp` watches `main` in this repository and uses recursive directory rendering with an explicit resource include allow-list. It does not own Secrets, namespace creation, MongoDB PV/PVC/StorageClass, Argo CD platform configuration, or F5 Helm values.
-
-- Auto-Sync passed: a Git-managed ConfigMap label change was committed and applied automatically.
-- Self-Heal passed: a live change to the existing Git-managed label was detected and reverted to the Git value. Controller logs recorded `Synced -> OutOfSync`, automated sync/application, and `OutOfSync -> Synced`.
-- The harmless label `gitops-test=autosync-demo` remains in Git and live state.
-- Prune remains disabled and was not tested.
-
-The live Argo CD ConfigMap also contains a custom Lua health assessment for ChatApp F5 Ingress resources. It is currently a manual live-cluster change and must be made declarative in a separate platform/configuration ownership scope; do not add the full `argocd-cm` to the ChatApp Application.
+- Automated sync and `selfHeal: true` are enabled and were verified.
+- Pruning remains disabled (`prune: false`, `Prune=false`) and was intentionally not tested.
+- Application ownership excludes Secrets, namespace creation, MongoDB PV/PVC/StorageClass, Argo CD platform configuration, and F5 Helm values.
+- Harmless Git-managed label `gitops-test=autosync-demo` remains in the backend ConfigMap.
+- Custom Lua Ingress health assessment checks expected Ingress class/annotation metadata. It does not independently verify F5 runtime acceptance.
 
 ## Known limitations and cautions
 
-- MongoDB uses node-local storage; worker/disk loss can cause data loss. PV reclaim policy Retain is not a backup.
-- Backend has one replica. Socket.IO state is in memory; do not scale without a shared adapter/session design.
+- MongoDB uses worker-local storage; worker/disk loss can cause data loss. Retain is not backup.
+- MongoDB had 12 historical restarts at the 2026-12-28 final pod check; current Pod was Ready. Root cause is not established.
+- Backend has one replica. Socket.IO state is in memory; do not scale without shared state/session design.
 - Cloudinary image upload requires separately configured credentials; none are stored in Git.
-- Kubernetes Secrets are not encrypted merely because their values are base64-encoded.
+- Kubernetes Secrets are not encrypted merely because values are base64-encoded.
 - Jenkins has Docker socket access and Argo CD has significant cluster permissions. Inspect actual host bindings and AWS Security Group source CIDRs before making exposure claims.
-- SSH tunnelling is a security option to evaluate for administrative UIs, not a verified current setup.
-- Metrics Server provides resource metrics, not full Prometheus/Grafana monitoring.
+- The public demo is HTTP-only; avoid sensitive credentials.
+- Metrics Server provides resource metrics, not full monitoring.
 
 ## Remaining roadmap
 
-1. Store the Argo CD Lua health customization declaratively, separately from the ChatApp Application.
-2. Ignore and document the local F5 Helm chart archive on the control-plane.
-3. Integrate Jenkins → GitOps image promotion → Argo CD auto-deployment, without Kubernetes credentials or `kubectl` in Jenkins.
-4. Run and verify an end-to-end deployment; demonstrate rollback with `git revert`.
-5. Add Prometheus/Grafana monitoring.
-6. Implement Terraform for reproducible infrastructure.
-7. Complete final security, reliability, backup/restore, and interview-demo verification.
+1. Inspect Jenkins trigger configuration and GitHub webhook delivery; verify automatic build on source push.
+2. Perform a harmless source-code change and verify the complete automated path from source push through browser.
+3. Demonstrate rollback using a controlled Git revert of a GitOps image commit and verify Argo CD reconciliation.
+4. Add lightweight Prometheus/Grafana monitoring and useful resource/workload dashboards, considering EC2 capacity.
+5. Implement Terraform with careful review of existing AWS resource state, import/replacement risk, and cost.
+6. Investigate MongoDB historical restarts and implement/test backup and restore.
+7. Complete security/reliability checks: secrets, RBAC, probes, resource requests/limits, image references, AWS Security Groups, and recovery procedures.
+8. Prepare portfolio evidence, architecture explanation, resume bullets, demo script, and interview questions.
 
-Historical decisions and superseded plans are in [DECISION-LOG.md](DECISION-LOG.md). User workflow rules and detailed current handoff are in [CLAUDE-PROJECT-HANDOFF.md](CLAUDE-PROJECT-HANDOFF.md).
+The project is intentionally ongoing. Do not label it completed until the remaining work is implemented and verified.
