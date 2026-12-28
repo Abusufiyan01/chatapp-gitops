@@ -1,211 +1,99 @@
 # ChatApp GitOps
 
-Kubernetes manifests and operational notes for deploying the ChatApp workload to the kubeadm cluster on AWS EC2.
+Kubernetes manifests and operational documentation for deploying the ChatApp workload to a kubeadm cluster on AWS EC2. The application source and Jenkins CI pipeline are maintained separately in [full-stack_chatApp](https://github.com/Abusufiyan01/full-stack_chatApp).
 
-This repository contains Kubernetes configuration. The application source code and CI pipeline are maintained separately in [full-stack_chatApp](https://github.com/Abusufiyan01/full-stack_chatApp).
+## Architecture
 
-See [PROJECT-STATUS.md](PROJECT-STATUS.md) for the project roadmap, completed work, troubleshooting history, deliberate exclusions, known limitations, and remaining phases.
+- **Namespace:** `chatapp`
+- **Database:** MongoDB, Service `mongo:27017`, authenticated, using a 5Gi worker-local PersistentVolume.
+- **Backend:** Express/Socket.IO, Deployment and ClusterIP Service `chatapp-backend:5001`.
+- **Frontend:** React/Vite served by Nginx, two-replica Deployment and ClusterIP Service `chatapp-frontend:80`.
+- **Ingress:** F5 NGINX Ingress Controller, scoped to namespace `chatapp`. The ChatApp master/minion Ingress pair routes `/` to the frontend and `/api` plus `/socket.io` to the backend.
+- **Public demo:** `http://mychatapp.mywire.org:30080` (HTTP-only; do not use sensitive credentials).
+- **GitOps:** Argo CD Application `chatapp` watches this repository's `main` branch and automatically syncs included manifests. Self-heal is enabled; pruning is deliberately disabled.
 
-## Current deployment scope
-
-The manifests currently cover:
-
-- The `chatapp` namespace.
-- MongoDB with authentication and node-local persistent storage.
-- The backend ConfigMap, Deployment, and ClusterIP Service.
-- The frontend Deployment with two replicas and a ClusterIP Service, exposed externally through F5 NGINX Ingress.
-- Kubernetes Secret setup instructions and placeholder environment templates.
-
-## Repository structure
+## Repository layout
 
 ```text
-.
-├── argocd/\n│   ├── argocd-cmd-params-cm.yaml\n│   ├── argocd-nodeport.yaml\n│   └── chatapp-application.yaml\n├── ingress/\n│   ├── chatapp-master.yaml\n│   └── chatapp-ingress.yaml\n├── nginx-ingress/\n│   └── values.yaml\n├── frontend/
-│   ├── deployment.yaml
-│   └── service.yaml
-├── backend/
-│   ├── backend-secret.env.example
-│   ├── configmap.yaml
-│   ├── deployment.yaml
-│   └── service.yaml
-├── mongodb/
-│   ├── mongo-secret.env.example
-│   ├── README.md
-│   ├── deployment.yaml
-│   ├── service.yaml
-│   ├── storageclass.yaml
-│   ├── pv.yaml
-│   └── pvc.yaml
-├── namespace/
-│   └── chatapp.yaml
-└── MANUAL-CHANGES.md
+argocd/       Argo CD Application and dedicated NodePort Service manifests
+backend/      Backend ConfigMap, Deployment, Service, and secret template
+frontend/     Frontend Deployment and Service
+ingress/      F5 NGINX master/minion Ingress resources
+mongodb/      MongoDB Deployment, Service, storage manifests, and instructions
+namespace/    ChatApp namespace manifest
+nginx-ingress/ F5 NGINX Helm values
 ```
 
 ## Prerequisites
 
-- A running Kubernetes cluster created with kubeadm.
-- `kubectl` configured on the control-plane node.
-- Both cluster nodes Ready and the Calico CNI operational.
-- The worker node named `k8s-worker-1`, or the local PV node affinity updated to match the actual worker hostname.
-- The MongoDB storage directory `/mnt/chatapp-mongodb` prepared on that worker with UID/GID `999:999` and permissions `700`.
-- The backend image available in the container registry. The image tag is pinned in `backend/deployment.yaml`.
+- A working kubeadm cluster with `kubectl` configured on the control-plane.
+- Nodes Ready and Calico networking operational.
+- Worker node named `k8s-worker-1`, or update the local PV node affinity to match the actual worker hostname.
+- Worker storage directory `/mnt/chatapp-mongodb` prepared with UID/GID `999:999` and permissions `700`.
+- Required container images available in the registry.
+- Kubernetes Secrets created separately; never commit real credentials.
 
-See [MANUAL-CHANGES.md](MANUAL-CHANGES.md) for the AWS and cluster configuration details.
+## Initial deployment
 
-## Deployment order
+Follow these steps from the repository root on the Kubernetes control-plane. If Argo CD is already managing the included resources, prefer Git changes and Argo CD reconciliation rather than applying conflicting manual changes.
 
-Run the following commands on the Kubernetes control-plane from the root of the cloned `chatapp-gitops` repository.
+1. Create namespace:
+   ```bash
+   kubectl apply -f namespace/chatapp.yaml
+   ```
+2. Create MongoDB storage resources:
+   ```bash
+   kubectl apply -f mongodb/storageclass.yaml
+   kubectl apply -f mongodb/pv.yaml
+   kubectl apply -f mongodb/pvc.yaml
+   ```
+3. Create the MongoDB and backend Secrets using the instructions in [mongodb/README.md](mongodb/README.md) and the backend example template. Use real credentials only through a secure local method. The backend Secret must contain `MONGODB_URI` and `JWT_SECRET`; do not use the MongoDB root account for the application.
+4. Deploy MongoDB:
+   ```bash
+   kubectl apply -f mongodb/service.yaml
+   kubectl apply -f mongodb/deployment.yaml
+   ```
+5. Deploy backend:
+   ```bash
+   kubectl apply -f backend/configmap.yaml
+   kubectl apply -f backend/service.yaml
+   kubectl apply -f backend/deployment.yaml
+   ```
+6. Deploy frontend:
+   ```bash
+   kubectl apply -f frontend/service.yaml
+   kubectl apply -f frontend/deployment.yaml
+   ```
+7. Verify:
+   ```bash
+   kubectl get pods,services,endpoints -n chatapp -o wide
+   kubectl get pvc -n chatapp
+   ```
 
-### 1. Create the namespace
+The MongoDB PVC uses `WaitForFirstConsumer` and may remain Pending until its consumer Pod is scheduled. The local PV is tied to the worker node.
 
-```bash
-kubectl apply -f namespace/chatapp.yaml
-```
+## Argo CD
 
-### 2. Create the local storage resources
+The Application manifest is `argocd/chatapp-application.yaml`. It uses recursive rendering with an explicit include allow-list for backend YAML, frontend YAML, MongoDB Deployment/Service, and ChatApp Ingress manifests. Secrets, namespace creation, MongoDB PV/PVC/StorageClass, Argo CD resources, and F5 Helm configuration are intentionally outside its scope.
 
-Apply the StorageClass, PersistentVolume, and PersistentVolumeClaim:
+Automated sync and self-heal were verified on 2026-12-26. Pruning is disabled and was not tested. The Git-managed demonstration label `gitops-test=autosync-demo` is intentionally retained in the backend ConfigMap.
 
-```bash
-kubectl apply -f mongodb/storageclass.yaml
-kubectl apply -f mongodb/pv.yaml
-kubectl apply -f mongodb/pvc.yaml
-```
+A custom Lua Ingress health assessment currently exists only in the live `argocd-cm` ConfigMap. It is not managed by this ChatApp Application and must not be assumed to exist on a rebuilt cluster.
 
-The PVC uses `WaitForFirstConsumer`; it may remain Pending until a Pod using it is scheduled. The local PV is tied to `k8s-worker-1`.
+## Security and operations
 
-### 3. Create the Kubernetes Secrets
+- Real `.env` files are ignored; commit only `.env.example` templates. Never commit Secret values, kubeconfig files, certificates, bootstrap tokens, or live join credentials.
+- Kubernetes Secret data is base64-encoded by default; this is not encryption at rest.
+- MongoDB uses node-local storage. Retain policy is not backup or disaster recovery; maintain separate backups.
+- Backend currently uses one replica. Do not scale it without addressing Socket.IO shared state/session behaviour.
+- Cloudinary image upload requires separately configured Cloudinary credentials; none are stored in this repository.
+- The public demo is HTTP-only. Avoid real or sensitive credentials.
+- Verify current AWS Security Group rules and TLS certificates before claiming administrative endpoints are restricted or securely encrypted.
 
-Create the Secrets before applying the MongoDB and backend Deployments. The real environment files must be created locally on the control-plane from the committed example templates, then populated with real credentials through a secure method.
+## Documentation
 
-For MongoDB, follow the instructions in [mongodb/README.md](mongodb/README.md). It creates the `mongo-root-credentials` Secret from `mongodb/mongo-secret.env`.
-
-For the backend, create `backend/backend-secret.env` from `backend/backend-secret.env.example`, replace the placeholders with the actual MongoDB application user's connection URI and a strong JWT secret, then run:
-
-```bash
-kubectl create secret generic chatapp-backend-secret \
-  --from-env-file=backend/backend-secret.env \
-  -n chatapp
-```
-
-The backend Secret must contain `MONGODB_URI` and `JWT_SECRET`. The MongoDB root Secret and backend application credentials are different; the backend URI should use the least-privileged MongoDB application user, not the root account.
-
-Verify Secret metadata without displaying values:
-
-```bash
-kubectl get secret mongo-root-credentials chatapp-backend-secret -n chatapp
-```
-
-After successful Secret creation, remove the temporary plaintext environment files from the control-plane. Never commit real `.env` files, paste secret values into chat, or print them in terminal output. The repository ignores `*.env` and allows `*.env.example`.
-
-### 4. Deploy MongoDB
-
-```bash
-kubectl apply -f mongodb/service.yaml
-kubectl apply -f mongodb/deployment.yaml
-```
-
-Check the MongoDB Pod and storage binding:
-
-```bash
-kubectl get pods,pvc -n chatapp -o wide
-kubectl get pv chatapp-pv
-```
-
-### 5. Deploy the backend
-
-```bash
-kubectl apply -f backend/configmap.yaml
-kubectl apply -f backend/service.yaml
-kubectl apply -f backend/deployment.yaml
-```
-
-Check rollout and Service endpoints:
-
-```bash
-kubectl rollout status deployment/chatapp-backend -n chatapp
-kubectl get pods,services,endpoints -n chatapp -o wide
-```
-
-The backend Service is a ClusterIP Service named `chatapp-backend` on TCP port `5001`. It is intended for in-cluster access, including the frontend reverse proxy.
-
-### 6. Deploy the frontend
-
-The frontend image is built with Node.js and served by Nginx on port `80`. Its Nginx configuration forwards `/api` and `/socket.io` traffic to the `chatapp-backend` Service on port `5001`.
-
-Apply the frontend Service and Deployment:
-
-```bash
-kubectl apply -f frontend/service.yaml
-kubectl apply -f frontend/deployment.yaml
-```
-
-Check the rollout and frontend Service endpoints:
-
-```bash
-kubectl rollout status deployment/chatapp-frontend -n chatapp
-kubectl get pods,service,endpoints -n chatapp -o wide
-```
-
-The frontend Deployment uses two replicas, the commit-based image tag `cf77b5f`, and `imagePullPolicy: IfNotPresent`. The frontend Service is a ClusterIP Service on TCP `80`; external traffic reaches it through the F5 NGINX Ingress Controller.
-
-## External access
-
-The public demo hostname is `mychatapp.mywire.org` and points to the worker's current public IPv4 address through Dynu Dynamic DNS. With TCP `30080` allowed to the worker in the AWS security group, access the application at:
-
-`http://mychatapp.mywire.org:30080`
-
-The F5 NGINX Ingress Controller is the public entry point for ChatApp. Its HTTP listener is exposed through NodePort TCP `30080`; the ChatApp master/minion Ingress pair routes `/` to `chatapp-frontend:80`, and `/api` plus `/socket.io` to `chatapp-backend:5001`. The public demo URL is `http://mychatapp.mywire.org:30080`. The app endpoint is HTTP-only; do not use real or sensitive credentials on this endpoint. Argo CD is separate from the ChatApp Ingress and is exposed through `argocd-server-nodeport` on TCP `30444` at `https://<WORKER-PUBLIC-IP>:30444/argocd/`. Verify the actual AWS Security Group source range and TLS certificate before describing Argo CD access as secured; the user's policy is to restrict admin UI ports to the current PC public IPv4 `/32` before interviews/demos.
-
-## Verification
-
-Check the workload:
-
-```bash
-kubectl get all -n chatapp
-kubectl get pvc -n chatapp
-kubectl get pv chatapp-pv
-```
-
-Inspect backend health and logs:
-
-```bash
-kubectl logs deployment/chatapp-backend -n chatapp
-kubectl describe deployment chatapp-backend -n chatapp
-```
-
-The backend liveness probe checks the HTTP health endpoint. Its readiness probe checks that the endpoint reports the database as connected, so the Pod is removed from ready Service endpoints if database connectivity is lost.
-
-## Important operational notes
-
-- MongoDB uses a local PersistentVolume on `k8s-worker-1`. This is not shared or replicated storage. Loss of the worker or its underlying disk can result in data loss; maintain separate backups.
-- The PV reclaim policy is `Retain`. This does not provide backup or disaster recovery.
-- The backend Deployment currently uses one replica. The application's Socket.IO in-memory state is not configured with a shared adapter, so do not scale replicas without addressing cross-replica socket state and session behaviour.
-- The backend image uses a commit-based tag and `imagePullPolicy: IfNotPresent`. Do not overwrite an existing commit tag; publish a new tag for each changed image.
-- The F5 NGINX Ingress Controller is exposed through NodePort `30080`; the frontend, backend, and MongoDB Services remain ClusterIP and are reached through Kubernetes service routing.
-- Cloudinary-dependent image upload functionality requires separately configured Cloudinary credentials. No Cloudinary credentials are stored in this repository.
-
-## Security
-
-- Never commit real credentials, Kubernetes Secret values, kubeconfig files, certificates, bootstrap tokens, or join commands containing live credentials.
-- Commit only placeholder `.env.example` files.
-- Restrict SSH and Kubernetes API access to trusted sources.
-- Kubernetes Secret data is base64-encoded by default, not encrypted merely because it is a Secret. Protect API access and configure encryption at rest for production clusters.
-
-
-## Argo CD GitOps management
-
-The Argo CD Application `chatapp` is defined in `argocd/chatapp-application.yaml`. It watches this repository's `main` branch and renders an explicit allow-list of backend, frontend, MongoDB Deployment/Service, and ChatApp Ingress manifests. It deliberately excludes manually managed Secrets, namespace creation, MongoDB PV/PVC/StorageClass, Argo CD resources, and F5 Helm configuration.
-
-The Application has **automated sync and self-heal enabled**, with pruning deliberately disabled (`prune: false`, `Prune=false`). On 2026-12-26, automated sync was verified by committing a ConfigMap label change and observing Argo CD apply it without manual intervention. Self-heal was verified by changing an existing Git-managed label on the live ConfigMap; controller logs showed `Synced -> OutOfSync`, an automated sync, and `OutOfSync -> Synced`, and the Git-defined label value was restored. The Application was subsequently `Synced` / `Healthy`. See `PROJECT-STATUS.md` for the detailed test evidence. Prune behavior was not tested, at the user's request.
-
-### F5 Ingress health assessment note
-
-The live Argo CD ConfigMap `argocd-cm` has a custom Lua health assessment for `networking.k8s.io/Ingress`. It reports Healthy when the Ingress class is `chatapp-nginx` and the F5 mergeable-ingress annotation is `master` or `minion`. This check validates expected configuration metadata; it does not independently query F5 runtime acceptance. F5 acceptance was separately confirmed by normal `AddedOrUpdated` events for both ChatApp Ingress resources.
-
-This customization is currently a manual live-cluster change, not a manifest managed by the ChatApp Application. Do not assume a fresh cluster will contain it. The live backup was saved on the control-plane as `~/chatapp-gitops/argocd-cm-backup.yaml`; it is not a repository manifest.
-
-
-### Automated sync and self-heal verification
-
-The `chatapp` Argo CD Application uses automated sync with self-heal enabled and pruning disabled. Both automated sync and self-heal were verified on 2026-12-26. The self-heal test changed the existing Git-managed `gitops-test` label on `chatapp-backend-config`; Application Controller logs recorded `Synced -> OutOfSync`, automated sync, and `OutOfSync -> Synced`, and the desired Git value was restored. A temporary `manual-change` label was removed after testing. The remaining `gitops-test=autosync-demo` label is intentionally retained as the Git-managed demonstration label. Prune was not tested. See `PROJECT-STATUS.md` and `CLAUDE-PROJECT-HANDOFF.md` for detailed evidence.
+- [PROJECT-STATUS.md](PROJECT-STATUS.md) — concise current project state and roadmap.
+- [CLAUDE-PROJECT-HANDOFF.md](CLAUDE-PROJECT-HANDOFF.md) — current architecture, workflow rules, and next steps.
+- [DECISION-LOG.md](DECISION-LOG.md) — dated milestones and superseded architecture decisions.
+- [MANUAL-CHANGES.md](MANUAL-CHANGES.md) — manually provisioned infrastructure and live operational configuration.
+- [mongodb/README.md](mongodb/README.md) — MongoDB Secret and storage setup.
