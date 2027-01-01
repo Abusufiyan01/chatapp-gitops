@@ -599,3 +599,44 @@ The successful 2026-12-28 run used image tag `8aa4631` and produced GitOps commi
 - The Trivy critical OS vulnerability gate passed; the library scan uses a non-blocking policy.
 - Do not record any credentials, tokens, or secret values in this document.
 - The project remains in progress; this milestone is not a project-completion statement.
+
+
+## Monitoring stack and Telegram integration — verified 2026-12-30
+
+### Helm deployment
+
+- Helm release: `monitoring`, namespace: `monitoring`.
+- Chart: `prometheus-community/kube-prometheus-stack`, chart version `96.13.1`.
+- Values file used on the control-plane: `monitoring-values.yaml` (local operational file; verify its current contents before applying changes).
+- Components enabled: Prometheus, Grafana, Alertmanager, Prometheus Operator, kube-state-metrics, and node-exporter.
+- Prometheus uses one replica, 2-day retention, 2GB retention-size limit, and `emptyDir` storage. Grafana persistence is disabled. Alertmanager uses one replica.
+- Grafana memory limit was increased to 768Mi after an earlier pod readiness/restart issue. The replacement Grafana pod became Ready.
+
+### Custom Prometheus alert rules
+
+Manifest created on the control-plane: `/home/ubuntu/chatapp-alert-rules.yaml`; resource name: `chatapp-alert-rules`, namespace: `monitoring`, label `release=monitoring`.
+
+Rules accepted by Prometheus Operator:
+- `ChatAppDeploymentReplicasMismatch`
+- `ChatAppContainerRestart`
+- `ChatAppCrashLooping`
+- `NodeHighCPU`
+- `NodeHighMemory`
+- `NodeDiskSpaceLow`
+
+### Telegram Alertmanager configuration
+
+- Kubernetes Secret: `telegram-bot-token`, namespace `monitoring`, key `token`.
+- The bot token is stored in the Secret and must never be printed, committed, or copied into documentation.
+- Alertmanager configuration uses `bot_token_file: /etc/alertmanager/secrets/telegram-bot-token/token`.
+- The Telegram receiver is the default route. A receiver named `null` is also defined for the chart's Watchdog sub-route, which intentionally suppresses Watchdog notifications.
+- Alertmanager reconciled successfully: `READY=1`, `RECONCILED=True`, `AVAILABLE=True`.
+- A temporary `TelegramNotificationTest` PrometheusRule using `vector(1)` fired and delivery to Telegram was confirmed. Remove `alert-test.yaml`/the temporary rule if it remains in the cluster.
+
+### Access and limitations
+
+- Prometheus and Grafana were accessed using control-plane loopback port-forwards and an SSH tunnel from Windows. The previously used local ports were 9090 (Prometheus) and 3000 (Grafana).
+- Port-forward processes are temporary and must be checked/restarted after pod replacement or instance restart. Do not expose Prometheus/Grafana publicly for this setup.
+- Prometheus data is ephemeral because storage is `emptyDir`; Grafana persistence is disabled. No backup or durable monitoring storage is configured.
+- Some kubeadm control-plane and kube-proxy scrape targets were previously DOWN due to connection refusal. They were not modified during this setup and remain a follow-up investigation.
+- Do not treat a successful Helm upgrade alone as proof of working alerts; verify PrometheusRule acceptance, Alertmanager reconciliation, and actual notification delivery.
