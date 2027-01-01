@@ -85,3 +85,14 @@ Use the concise root-level documents for current state. Consult the archives onl
 - The project remains in progress while the user prepares a resume and continues development.
 - Next milestones: verify automatic Jenkins triggering from GitHub, complete a source-change end-to-end test, demonstrate Git-based rollback, add monitoring, implement Terraform carefully, investigate MongoDB historical restarts, test backup/restore, and complete reliability/security and interview preparation.
 - Do not describe the project as finished until the remaining work is completed and verified.
+
+
+## 2026-12-30 — Monitoring and Telegram alert delivery
+
+- **Decision:** Use the Prometheus Operator stack installed through Helm for cluster/workload metrics, Grafana dashboards, and Alertmanager notifications.
+- **Implementation:** Helm chart `prometheus-community/kube-prometheus-stack` version `96.13.1`, namespace `monitoring`; Prometheus and Grafana use ephemeral storage for this learning environment. Alertmanager runs one replica.
+- **Alert coverage:** six Prometheus rules for ChatApp replica mismatch, container restarts, CrashLoopBackOff, node CPU, node memory, and low root filesystem space.
+- **Notification channel:** Telegram. Bot token is stored in Kubernetes Secret `telegram-bot-token`; never place token or private chat details in Git.
+- **Configuration issue resolved:** defined the `null` receiver referenced by the chart's Watchdog route. Alertmanager then reported `READY=1`, `RECONCILED=True`, and `AVAILABLE=True`.
+- **Verification:** a temporary `TelegramNotificationTest` alert fired and the user confirmed receipt of the Telegram message.
+- **Trade-off:** Prometheus uses `emptyDir` with 2-day retention/2GB cap; Grafana persistence is disabled; Alertmanager is single-replica. This is not durable or HA monitoring.
