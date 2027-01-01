@@ -1,6 +1,6 @@
 # ChatApp DevOps Project — Current Status
 
-**Last updated:** 2026-12-28  
+**Last updated:** 2027-01-01  
 **Overall status:** Active / in progress — not complete  
 **Evidence standard:** “Verified” means the user supplied successful command output or confirmed the functional test. Recheck live infrastructure before operational changes.
 
@@ -24,7 +24,7 @@ Demonstrate practical DevOps engineering around an existing React/Vite + Express
 | Functional test | User confirmed browser access, login, and chat were working |
 | Automatic source-push trigger | Not yet verified |
 | Rollback demonstration | Pending |
-| Monitoring | Metrics Server installed; Prometheus/Grafana or equivalent pending |
+| Monitoring | Prometheus, Grafana, Alertmanager and six custom Prometheus alert rules deployed; Telegram notification test received (2026-12-30) |
 | Terraform | Pending |
 | MongoDB backup/restore test | Pending |
 | Project completion | Not complete; further milestones planned |
@@ -94,3 +94,16 @@ This is evidence of a working image publication and GitOps deployment path. It i
 8. Prepare portfolio evidence, architecture explanation, resume bullets, demo script, and interview questions.
 
 The project is intentionally ongoing. Do not label it completed until the remaining work is implemented and verified.
+
+## Monitoring and Telegram alerting — verified 2026-12-30
+
+The cluster monitoring stack was deployed with the `prometheus-community/kube-prometheus-stack` Helm chart (chart version `96.13.1`) in namespace `monitoring`.
+
+- Prometheus and Grafana are deployed; Grafana's resource limit was increased to 768Mi after the initial pod exceeded its earlier memory limit. The Grafana pod subsequently became Ready.
+- Prometheus scrapes Kubernetes/node metrics, including kube-state-metrics and node-exporter on both cluster nodes. Metrics Server remains installed separately for Kubernetes resource metrics/HPA.
+- Grafana's provisioned Kubernetes and Node Exporter dashboards are available. Prometheus queries for `up`, `kube_node_info`, available node memory, and node CPU utilization were tested.
+- Six custom alert rules were accepted by Prometheus: ChatApp deployment replica mismatch, ChatApp container restart, ChatApp CrashLoopBackOff, node high CPU, node high memory, and low root-filesystem space.
+- Alertmanager Telegram delivery was configured using Kubernetes Secret `telegram-bot-token`; the token value is not stored in Git or this document. The Alertmanager route suppresses the `Watchdog` alert through a defined `null` receiver and sends other routed alerts to Telegram.
+- Alertmanager was verified with `READY=1`, `RECONCILED=True`, and `AVAILABLE=True`. A temporary `TelegramNotificationTest` alert fired and its Telegram notification was received.
+
+**Storage and operational limits:** Prometheus uses `emptyDir` storage with 2-day retention and a 2GB retention-size cap; data is ephemeral across pod replacement/recreation. Grafana persistence is disabled. Alertmanager is configured with one replica. This is a learning/portfolio monitoring setup, not durable or highly available monitoring. No notification token or private chat details belong in Git.
