@@ -2,7 +2,7 @@
 
 This repository contains Kubernetes manifests and operational documentation for the DevOps portfolio project built around an existing ChatApp. The application source and Jenkins pipeline are maintained in [full-stack_chatApp](https://github.com/Abusufiyan01/full-stack_chatApp).
 
-**Project status (2026-12-28): Active and in progress.** Jenkins-to-GitOps image promotion and Argo CD deployment have been verified end to end. Further automation testing, rollback, monitoring, Terraform, and reliability work remain.
+**Project status (2027-01-01): Active and in progress.** Jenkins-to-GitOps image promotion, Argo CD deployment, Prometheus/Grafana monitoring, six custom alert rules, and Telegram alert delivery have been verified. Automatic source-push triggering, rollback demonstration, Terraform, and further reliability work remain.
 
 ## Architecture
 
@@ -84,7 +84,7 @@ A custom Lua Ingress health assessment is represented by a patch under `platform
 1. Verify GitHub push/webhook automatically triggers Jenkins.
 2. Complete a source-change end-to-end deployment test.
 3. Demonstrate Git-based rollback using a controlled revert.
-4. Add lightweight monitoring and alerting.
+4. Monitoring and Telegram alerting are deployed and verified; continue with workload-failure exercises and alert tuning.
 5. Implement Terraform carefully with cost and existing-resource state risks reviewed.
 6. Test MongoDB backup/restore and complete reliability/security review.
 7. Prepare final portfolio evidence and interview walkthrough.
@@ -97,3 +97,16 @@ A custom Lua Ingress health assessment is represented by a patch under `platform
 - [MANUAL-CHANGES.md](MANUAL-CHANGES.md) — manually provisioned infrastructure and live operational configuration.
 - [mongodb/README.md](mongodb/README.md) — MongoDB Secret and storage setup.
 - [platform/argocd/README.md](platform/argocd/README.md) — Argo CD custom Ingress health configuration.
+
+## Monitoring and Telegram alerting — verified 2026-12-30
+
+The cluster monitoring stack was deployed with the `prometheus-community/kube-prometheus-stack` Helm chart (chart version `96.13.1`) in namespace `monitoring`.
+
+- Prometheus and Grafana are deployed; Grafana's resource limit was increased to 768Mi after the initial pod exceeded its earlier memory limit. The Grafana pod subsequently became Ready.
+- Prometheus scrapes Kubernetes/node metrics, including kube-state-metrics and node-exporter on both cluster nodes. Metrics Server remains installed separately for Kubernetes resource metrics/HPA.
+- Grafana's provisioned Kubernetes and Node Exporter dashboards are available. Prometheus queries for `up`, `kube_node_info`, available node memory, and node CPU utilization were tested.
+- Six custom alert rules were accepted by Prometheus: ChatApp deployment replica mismatch, ChatApp container restart, ChatApp CrashLoopBackOff, node high CPU, node high memory, and low root-filesystem space.
+- Alertmanager Telegram delivery was configured using Kubernetes Secret `telegram-bot-token`; the token value is not stored in Git or this document. The Alertmanager route suppresses the `Watchdog` alert through a defined `null` receiver and sends other routed alerts to Telegram.
+- Alertmanager was verified with `READY=1`, `RECONCILED=True`, and `AVAILABLE=True`. A temporary `TelegramNotificationTest` alert fired and its Telegram notification was received.
+
+**Storage and operational limits:** Prometheus uses `emptyDir` storage with 2-day retention and a 2GB retention-size cap; data is ephemeral across pod replacement/recreation. Grafana persistence is disabled. Alertmanager is configured with one replica. This is a learning/portfolio monitoring setup, not durable or highly available monitoring. No notification token or private chat details belong in Git.
