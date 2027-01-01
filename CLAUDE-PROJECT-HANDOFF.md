@@ -105,3 +105,35 @@ This proves Jenkins image publication → GitOps commit → Argo CD reconciliati
 8. **Portfolio and interview preparation:** prepare architecture explanation, evidence/screenshots, honest resume bullets, demo flow, and technical Q&A.
 
 Do not mark the project complete. Keep status and documentation updated as milestones are verified.
+
+## Latest session update — 2026-12-30 (documentation refreshed 2027-01-01)
+
+### Monitoring implementation verified
+
+- Installed `prometheus-community/kube-prometheus-stack` chart version `96.13.1` as Helm release `monitoring` in namespace `monitoring`.
+- Prometheus, Grafana, Alertmanager, Prometheus Operator, kube-state-metrics, and node-exporter were running and Ready at the final checks. Grafana resource limits were increased to 768Mi after the initial memory-related readiness/restart issue.
+- Grafana dashboards and Prometheus metric queries were checked. Metrics Server remains a separate component.
+- Created and applied `chatapp-alert-rules` with six rules: ChatAppDeploymentReplicasMismatch, ChatAppContainerRestart, ChatAppCrashLooping, NodeHighCPU, NodeHighMemory, and NodeDiskSpaceLow. Prometheus Operator accepted the rules.
+- Configured Alertmanager Telegram receiver using Kubernetes Secret `telegram-bot-token`. Never print, request, or commit the token. A missing `null` receiver for the chart's Watchdog route was corrected by defining a receiver named `null`.
+- Final Alertmanager status was `READY=1`, `RECONCILED=True`, `AVAILABLE=True`.
+- Temporary `TelegramNotificationTest` alert using `vector(1)` fired, and the user confirmed receiving its Telegram notification. The temporary test rule should be removed if it has not already been deleted.
+
+### Monitoring configuration and limitations
+
+- Prometheus: one replica, 2-day retention, 2GB retention-size limit, `emptyDir` storage (not persistent).
+- Grafana: persistence disabled; resource limits increased to CPU 500m / memory 768Mi.
+- Alertmanager: one replica; Telegram route sends normal alerts to Telegram and suppresses Watchdog through the `null` receiver.
+- Secret `telegram-bot-token` exists in namespace `monitoring`; token contents are not documented.
+- The six custom rules cover ChatApp replica mismatch, container restarts, CrashLoopBackOff, node CPU, node memory, and low root filesystem space.
+- Prometheus/Grafana were accessed through local port-forwards and an SSH tunnel. Stop port-forwards when finished. EC2 stop/start and public-IP/Dynu effects must be checked rather than assumed.
+- Several control-plane component scrape targets (controller-manager, etcd, scheduler) and kube-proxy targets were previously DOWN due to connection refusal; this was not addressed during the Telegram integration. Revisit only with careful kubeadm configuration inspection.
+
+### Next session
+
+1. Confirm the temporary test rule is absent: `kubectl get prometheusrules -n monitoring`.
+2. On cluster restart, verify both nodes, ChatApp workloads, Argo CD, Jenkins/SonarQube, and monitoring pods before resuming work.
+3. Verify current public IP/Dynu resolution if the demo hostname does not resolve to the worker.
+4. Perform a controlled ChatApp workload failure test and observe Prometheus alert state and Telegram delivery; clean up the test and restore healthy replicas.
+5. Continue with the existing roadmap: automatic Jenkins source-push trigger, Git-based rollback, Terraform, MongoDB backup/restore, and reliability/security review.
+
+Do not claim the project is complete. Do not include TLS/certificate or ExternalSecret work in the portfolio/interview narrative. Do not claim Cloudinary is configured in Kubernetes. Keep user-led learning: explain commands and wait for outputs; do not make further repo or infrastructure changes unless explicitly requested.
